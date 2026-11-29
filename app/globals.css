@@ -28,3 +28,9 @@ body {
   color: var(--color-ink);
   font-family: var(--font-sans);
 }
+
+/* Degradado opcional de la escuela (Apariencia): pinta encima del color principal */
+.bg-accent {
+  background-image: var(--accent-gradient, none);
+  text-shadow: var(--accent-shadow, none);
+}

@@ -15,8 +15,8 @@ export default function StudioLogo({
       <img
         src={logoUrl}
         alt={`Logo de ${name}`}
-        style={{ height: size, maxWidth: size * 4 }}
-        className="w-auto rounded-lg object-contain"
+        style={{ width: size, height: size }}
+        className="shrink-0 rounded-full bg-white object-cover"
       />
     );
   }
@@ -24,7 +24,7 @@ export default function StudioLogo({
     <div
       aria-hidden="true"
       style={{ width: size, height: size }}
-      className="flex shrink-0 items-center justify-center rounded-xl bg-accent font-display text-sm font-bold text-on-accent"
+      className="flex shrink-0 items-center justify-center rounded-full bg-accent font-display text-sm font-bold text-on-accent"
     >
       {name.slice(0, 1).toUpperCase()}
     </div>

@@ -10,9 +10,15 @@ import type { SupabaseConfig } from "@/lib/useAccount";
 import { useSession } from "@/lib/useSession";
 import LoginForm from "../LoginForm";
 import PrivateLessons from "./PrivateLessons";
+import RoomRental from "./RoomRental";
 import Attendance from "./Attendance";
 import StudioLogo from "@/components/StudioLogo";
-import { THEME_PRESETS, contrast, themeVars } from "@/lib/theme";
+import {
+  GRADIENT_PRESETS,
+  THEME_PRESETS,
+  contrast,
+  themeVars,
+} from "@/lib/theme";
 
 const DAYS = [
   "Lunes",
@@ -39,6 +45,7 @@ type Studio = {
   renewal_mode: "auto" | "manual" | "choice";
   enrollment_fee_cents: number;
   contact_email: string | null;
+  accent_gradient?: string | null;
   enrollment_valid_days: number;
   accent_color: string;
   logo_url: string | null;
@@ -76,7 +83,15 @@ type Taken = {
   taken_leaders: number;
   taken_followers: number;
 };
-type Tab = "asistencia" | "alumnos" | "clases" | "precios" | "particulares" | "apariencia" | "ajustes";
+type Tab =
+  | "asistencia"
+  | "alumnos"
+  | "clases"
+  | "precios"
+  | "particulares"
+  | "salas"
+  | "apariencia"
+  | "ajustes";
 
 export default function AdminStudio({
   cfg,
@@ -106,11 +121,28 @@ export default function AdminStudio({
         return;
       }
       // contact_email llega con la migración 0017; sin ella, el panel sigue funcionando
-      const { data: c } = await sb.from("studios").select("contact_email").eq("id", s.id).maybeSingle();
-      (s as Studio).contact_email = (c as { contact_email?: string | null } | null)?.contact_email ?? null;
+      const { data: c } = await sb
+        .from("studios")
+        .select("contact_email")
+        .eq("id", s.id)
+        .maybeSingle();
+      (s as Studio).contact_email =
+        (c as { contact_email?: string | null } | null)?.contact_email ?? null;
+      // accent_gradient llega con la migración 0027
+      const { data: g } = await sb
+        .from("studios")
+        .select("accent_gradient")
+        .eq("id", s.id)
+        .maybeSingle();
+      (s as Studio).accent_gradient =
+        (g as { accent_gradient?: string | null } | null)?.accent_gradient ??
+        null;
       // Equipo de la escuela o superadmin de la plataforma
       const { data: ok } = await sb.rpc("is_studio_staff", { sid: s.id });
-      const { data: m } = await sb.from("studio_modules").select("module, enabled").eq("studio_id", s.id);
+      const { data: m } = await sb
+        .from("studio_modules")
+        .select("module, enabled")
+        .eq("studio_id", s.id);
       setMods(Object.fromEntries((m ?? []).map((x) => [x.module, x.enabled])));
       setStudio(s as Studio);
       setAllowed(!!ok);
@@ -142,14 +174,19 @@ export default function AdminStudio({
       ["clases", "Clases"],
       ["precios", "Precios"],
       ["particulares", "Clases particulares"],
+      ["salas", "Alquiler de salas"],
       ["apariencia", "Apariencia"],
       ["ajustes", "Ajustes"],
     ] as [Tab, string][]
-  ).filter(([key]) => key !== "particulares" || mods.private);
+  ).filter(
+    ([key]) =>
+      (key !== "particulares" || mods.private) &&
+      (key !== "salas" || mods.room_rental),
+  );
 
   return (
     <div
-      style={themeVars(studio.accent_color)}
+      style={themeVars(studio.accent_color, studio.accent_gradient)}
       className="flex flex-1 flex-wrap"
     >
       <nav
@@ -159,7 +196,11 @@ export default function AdminStudio({
         <div className="flex items-center gap-2.5 px-2 pb-2 pt-1 sm:pb-5 sm:pt-2">
           <StudioLogo name={studio.name} logoUrl={studio.logo_url} />
           <div className="min-w-0 flex-1 truncate font-bold">{studio.name}</div>
-          <button type="button" className="text-xs text-white/70 underline sm:hidden" onClick={() => sb.auth.signOut()}>
+          <button
+            type="button"
+            className="text-xs text-white/70 underline sm:hidden"
+            onClick={() => sb.auth.signOut()}
+          >
             Salir
           </button>
         </div>
@@ -202,11 +243,18 @@ export default function AdminStudio({
         {tab === "clases" && <Classes sb={sb} studio={studio} />}
         {tab === "precios" && <Prices sb={sb} studio={studio} />}
         {tab === "particulares" && <PrivateLessons sb={sb} studio={studio} />}
+        {tab === "salas" && <RoomRental sb={sb} studio={studio} />}
         {tab === "apariencia" && (
           <Appearance sb={sb} studio={studio} onSaved={setStudio} />
         )}
         {tab === "ajustes" && (
-          <Settings sb={sb} studio={studio} onSaved={setStudio} mods={mods} setMods={setMods} />
+          <Settings
+            sb={sb}
+            studio={studio}
+            onSaved={setStudio}
+            mods={mods}
+            setMods={setMods}
+          />
         )}
       </main>
     </div>
@@ -253,10 +301,19 @@ function Students({ sb, studio }: { sb: SupabaseClient; studio: Studio }) {
   const [reload, setReload] = useState(0);
 
   async function cancelMembership(r: MembershipRow, who: string) {
-    if (!window.confirm(`¿Dar de baja a ${who}? Su abono termina hoy y su plaza queda libre.`)) return;
+    if (
+      !window.confirm(
+        `¿Dar de baja a ${who}? Su abono termina hoy y su plaza queda libre.`,
+      )
+    )
+      return;
     const { error } = await sb
       .from("memberships")
-      .update({ status: "cancelled", ends_on: new Date().toISOString().slice(0, 10), auto_renew: false })
+      .update({
+        status: "cancelled",
+        ends_on: new Date().toISOString().slice(0, 10),
+        auto_renew: false,
+      })
       .eq("id", r.id);
     if (error) setError(error.message);
     setReload((n) => n + 1);
@@ -299,7 +356,13 @@ function Students({ sb, studio }: { sb: SupabaseClient; studio: Studio }) {
         .order("class_date");
       const trialList = (t ?? []) as unknown as TrialRow[];
       setTrials(trialList);
-      const ids = [...new Set([...list, ...trialList].map((r) => r.user_id).filter((x): x is string => !!x))];
+      const ids = [
+        ...new Set(
+          [...list, ...trialList]
+            .map((r) => r.user_id)
+            .filter((x): x is string => !!x),
+        ),
+      ];
       if (ids.length) {
         const { data: profiles } = await sb
           .from("profiles")
@@ -325,15 +388,25 @@ function Students({ sb, studio }: { sb: SupabaseClient; studio: Studio }) {
   return (
     <section className="flex flex-col gap-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <h1 className="font-display text-2xl font-bold sm:text-3xl">Alumnos con abono</h1>
+        <h1 className="font-display text-2xl font-bold sm:text-3xl">
+          Alumnos con abono
+        </h1>
         {!adding && (
-          <button type="button" onClick={() => setAdding(true)} className="h-11 rounded-xl bg-accent px-4 text-sm font-bold text-on-accent">
+          <button
+            type="button"
+            onClick={() => setAdding(true)}
+            className="h-11 rounded-xl bg-accent px-4 text-sm font-bold text-on-accent"
+          >
             + Añadir alumno
           </button>
         )}
       </div>
       {error && <ErrorBox text={error} />}
-      {notice && <p className="rounded-xl bg-ok-soft px-4 py-3 text-sm font-semibold text-ok-text">{notice}</p>}
+      {notice && (
+        <p className="rounded-xl bg-ok-soft px-4 py-3 text-sm font-semibold text-ok-text">
+          {notice}
+        </p>
+      )}
       {adding && (
         <AddStudent
           sb={sb}
@@ -346,7 +419,14 @@ function Students({ sb, studio }: { sb: SupabaseClient; studio: Studio }) {
           onCancel={() => setAdding(false)}
         />
       )}
-      <PendingPayments sb={sb} studio={studio} rows={rows} emails={emails} reload={reload} onChange={() => setReload((n) => n + 1)} />
+      <PendingPayments
+        sb={sb}
+        studio={studio}
+        rows={rows}
+        emails={emails}
+        reload={reload}
+        onChange={() => setReload((n) => n + 1)}
+      />
       <div className="grid grid-cols-[repeat(auto-fit,minmax(180px,1fr))] gap-3">
         <Kpi label="Abonos activos" value={rows ? String(rows.length) : "…"} />
         <Kpi
@@ -383,10 +463,15 @@ function Students({ sb, studio }: { sb: SupabaseClient; studio: Studio }) {
                 return (
                   <tr key={r.id} className="border-t border-line align-top">
                     <td className="py-3 pr-3 font-semibold">
-                      {(r.user_id && emails[r.user_id]) || r.guest_name || r.guest_email || "…"}
+                      {(r.user_id && emails[r.user_id]) ||
+                        r.guest_name ||
+                        r.guest_email ||
+                        "…"}
                       {!r.user_id && (
                         <div className="text-xs font-normal text-muted">
-                          {[r.guest_phone, r.guest_email].filter(Boolean).join(" · ") || "sin cuenta"}
+                          {[r.guest_phone, r.guest_email]
+                            .filter(Boolean)
+                            .join(" · ") || "sin cuenta"}
                         </div>
                       )}
                     </td>
@@ -402,7 +487,9 @@ function Students({ sb, studio }: { sb: SupabaseClient; studio: Studio }) {
                       )}
                     </td>
                     <td className="px-3 py-3">
-                      {bothIds.has(r.id) ? `Ambos · prefiere ${ROLE_LABEL[role]}` : ROLE_LABEL[role]}
+                      {bothIds.has(r.id)
+                        ? `Ambos · prefiere ${ROLE_LABEL[role]}`
+                        : ROLE_LABEL[role]}
                     </td>
                     <td className="px-3 py-3">{r.plans?.name}</td>
                     <td className="px-3 py-3">
@@ -412,7 +499,9 @@ function Students({ sb, studio }: { sb: SupabaseClient; studio: Studio }) {
                           ? `Hasta el ${new Date(r.ends_on).toLocaleDateString("es-ES", { day: "numeric", month: "short" })}`
                           : "Mes a mes"}
                       {PAYMENT_LABEL[r.payment_method] && (
-                        <div className="text-xs text-muted">{PAYMENT_LABEL[r.payment_method]}</div>
+                        <div className="text-xs text-muted">
+                          {PAYMENT_LABEL[r.payment_method]}
+                        </div>
                       )}
                     </td>
                     <td className="py-3 pl-3 text-right font-bold">
@@ -429,7 +518,14 @@ function Students({ sb, studio }: { sb: SupabaseClient; studio: Studio }) {
                     <td className="py-3 pl-3 text-right">
                       <button
                         type="button"
-                        onClick={() => cancelMembership(r, (r.user_id && emails[r.user_id]) || r.guest_name || "este alumno")}
+                        onClick={() =>
+                          cancelMembership(
+                            r,
+                            (r.user_id && emails[r.user_id]) ||
+                              r.guest_name ||
+                              "este alumno",
+                          )
+                        }
                         className="whitespace-nowrap text-xs text-muted underline hover:text-accent-text"
                       >
                         Dar de baja
@@ -492,7 +588,13 @@ function PendingPayments({
   reload: number;
   onChange: () => void;
 }) {
-  type P = { id: string; membership_id: string; period_start: string; period_end: string | null; amount_cents: number };
+  type P = {
+    id: string;
+    membership_id: string;
+    period_start: string;
+    period_end: string | null;
+    amount_cents: number;
+  };
   const [list, setList] = useState<P[]>([]);
   const [method, setMethod] = useState<Record<string, string>>({});
 
@@ -509,16 +611,32 @@ function PendingPayments({
   const who = (membershipId: string) => {
     const r = rows?.find((x) => x.id === membershipId);
     if (!r) return "Alumno";
-    return (r.user_id && emails[r.user_id]) || r.guest_name || r.guest_email || "Alumno";
+    return (
+      (r.user_id && emails[r.user_id]) ||
+      r.guest_name ||
+      r.guest_email ||
+      "Alumno"
+    );
   };
   const fmt = (iso: string) =>
-    new Date(iso + "T12:00:00").toLocaleDateString("es-ES", { day: "numeric", month: "short" });
+    new Date(iso + "T12:00:00").toLocaleDateString("es-ES", {
+      day: "numeric",
+      month: "short",
+    });
 
   async function mark(p: P, status: "paid" | "cancelled") {
-    if (status === "cancelled" && !window.confirm("¿Anular este pago pendiente?")) return;
+    if (
+      status === "cancelled" &&
+      !window.confirm("¿Anular este pago pendiente?")
+    )
+      return;
     await sb
       .from("membership_payments")
-      .update({ status, method: method[p.id] ?? "cash", paid_at: status === "paid" ? new Date().toISOString() : null })
+      .update({
+        status,
+        method: method[p.id] ?? "cash",
+        paid_at: status === "paid" ? new Date().toISOString() : null,
+      })
       .eq("id", p.id);
     onChange();
   }
@@ -526,15 +644,23 @@ function PendingPayments({
   return (
     <div className="rounded-2xl border-2 border-ink bg-white p-5">
       <h2 className="text-lg font-bold">Pendientes de pago ({list.length})</h2>
-      <p className="text-sm text-muted">Renovaciones y abonos hechos en la web. Márcalos cuando cobres.</p>
+      <p className="text-sm text-muted">
+        Renovaciones y abonos hechos en la web. Márcalos cuando cobres.
+      </p>
       <ul className="mt-3 flex flex-col">
         {list.map((p) => (
-          <li key={p.id} className="flex flex-wrap items-center gap-3 border-t border-line py-2.5 text-sm">
+          <li
+            key={p.id}
+            className="flex flex-wrap items-center gap-3 border-t border-line py-2.5 text-sm"
+          >
             <span className="min-w-40 flex-1">
               <b>{who(p.membership_id)}</b>
               <span className="text-muted">
                 {" "}
-                · {p.period_end ? `${fmt(p.period_start)} – ${fmt(p.period_end)}` : fmt(p.period_start)}
+                ·{" "}
+                {p.period_end
+                  ? `${fmt(p.period_start)} – ${fmt(p.period_end)}`
+                  : fmt(p.period_start)}
               </span>
             </span>
             <b>{formatPrice(p.amount_cents, studio.currency)}</b>
@@ -548,10 +674,18 @@ function PendingPayments({
               <option value="transfer">Transferencia</option>
               <option value="other">Otro</option>
             </select>
-            <button type="button" onClick={() => mark(p, "paid")} className="h-9 rounded-lg bg-ink px-3 font-bold text-white">
+            <button
+              type="button"
+              onClick={() => mark(p, "paid")}
+              className="h-9 rounded-lg bg-ink px-3 font-bold text-white"
+            >
               Pagado ✓
             </button>
-            <button type="button" onClick={() => mark(p, "cancelled")} className="text-xs text-muted underline">
+            <button
+              type="button"
+              onClick={() => mark(p, "cancelled")}
+              className="text-xs text-muted underline"
+            >
               Anular
             </button>
           </li>
@@ -561,7 +695,11 @@ function PendingPayments({
   );
 }
 
-const PAYMENT_LABEL: Record<string, string> = { cash: "Efectivo", transfer: "Transferencia", other: "Otro pago" };
+const PAYMENT_LABEL: Record<string, string> = {
+  cash: "Efectivo",
+  transfer: "Transferencia",
+  other: "Otro pago",
+};
 
 function AddStudent({
   sb,
@@ -586,7 +724,15 @@ function AddStudent({
   const [enrollment, setEnrollment] = useState(studio.enrollment_fee_cents > 0);
   const [welcome, setWelcome] = useState(true);
   const [startNext, setStartNext] = useState(false);
-  type Q = { first_cents: number; monthly_cents: number; sessions_left: number | null; sessions_total: number | null; period_end: string; next_start: string; start_on: string };
+  type Q = {
+    first_cents: number;
+    monthly_cents: number;
+    sessions_left: number | null;
+    sessions_total: number | null;
+    period_end: string;
+    next_start: string;
+    start_on: string;
+  };
   const [quote, setQuote] = useState<Q | null>(null);
   const pickedKey = picked.join(",");
   useEffect(() => {
@@ -595,15 +741,24 @@ function AddStudent({
       return;
     }
     let live = true;
-    sb.rpc("quote_membership", { p_studio: studio.id, p_series: pickedKey.split(","), p_start: null }).then(({ data, error }) => {
-      if (live) setQuote(error ? null : ((Array.isArray(data) ? data[0] : data) as Q));
+    sb.rpc("quote_membership", {
+      p_studio: studio.id,
+      p_series: pickedKey.split(","),
+      p_start: null,
+    }).then(({ data, error }) => {
+      if (live)
+        setQuote(error ? null : ((Array.isArray(data) ? data[0] : data) as Q));
     });
     return () => {
       live = false;
     };
   }, [sb, studio.id, pickedKey]);
   const calendar = !!quote && quote.sessions_total !== null;
-  const dm = (iso: string) => new Date(iso + "T12:00:00").toLocaleDateString("es-ES", { day: "numeric", month: "long" });
+  const dm = (iso: string) =>
+    new Date(iso + "T12:00:00").toLocaleDateString("es-ES", {
+      day: "numeric",
+      month: "long",
+    });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -611,12 +766,21 @@ function AddStudent({
     Promise.all([
       sb
         .from("class_series")
-        .select("id, name, level, teachers, weekday, room_id, start_time, duration_min, uses_roles, capacity, capacity_leaders, capacity_followers, active")
+        .select(
+          "id, name, level, teachers, weekday, room_id, start_time, duration_min, uses_roles, capacity, capacity_leaders, capacity_followers, active",
+        )
         .eq("studio_id", studio.id)
         .eq("active", true)
         .order("weekday")
         .order("start_time"),
-      sb.from("plans").select("id, kind, name, price_cents, classes_per_week, class_count, sort").eq("studio_id", studio.id).eq("kind", "monthly_by_classes").eq("active", true),
+      sb
+        .from("plans")
+        .select(
+          "id, kind, name, price_cents, classes_per_week, class_count, sort",
+        )
+        .eq("studio_id", studio.id)
+        .eq("kind", "monthly_by_classes")
+        .eq("active", true),
     ]).then(([s, p]) => {
       setSeries((s.data ?? []) as Series[]);
       setPlans((p.data ?? []) as PublicPlan[]);
@@ -640,31 +804,42 @@ function AddStudent({
       return;
     }
     setBusy(true);
-    const { data: membershipId, error } = await sb.rpc("admin_create_membership", {
-      p_studio: studio.id,
-      p_series: picked,
-      p_role: needsRole ? role.replace("both-", "") : "none",
-      p_name: name,
-      p_email: email,
-      p_phone: phone,
-      p_months: months,
-      p_payment: payment,
-      p_enrollment: enrollment,
-      ...(calendar && startNext && quote ? { p_start: quote.next_start } : {}),
-    });
+    const { data: membershipId, error } = await sb.rpc(
+      "admin_create_membership",
+      {
+        p_studio: studio.id,
+        p_series: picked,
+        p_role: needsRole ? role.replace("both-", "") : "none",
+        p_name: name,
+        p_email: email,
+        p_phone: phone,
+        p_months: months,
+        p_payment: payment,
+        p_enrollment: enrollment,
+        ...(calendar && startNext && quote
+          ? { p_start: quote.next_start }
+          : {}),
+      },
+    );
     if (error) {
       setBusy(false);
       setError(error.message);
       return;
     }
     if (role.startsWith("both-") && membershipId)
-      await sb.from("memberships").update({ both_roles: true }).eq("id", membershipId);
+      await sb
+        .from("memberships")
+        .update({ both_roles: true })
+        .eq("id", membershipId);
     let note: string | null = null;
     if (email.trim() && welcome) {
       const { data: s } = await sb.auth.getSession();
       const r = await fetch("/api/emails/welcome", {
         method: "POST",
-        headers: { "Content-Type": "application/json", Authorization: `Bearer ${s.session?.access_token ?? ""}` },
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${s.session?.access_token ?? ""}`,
+        },
         body: JSON.stringify({ membership: membershipId }),
       })
         .then((x) =>
@@ -684,29 +859,50 @@ function AddStudent({
   }
 
   return (
-    <form onSubmit={submit} className="flex flex-col gap-4 rounded-2xl border-2 border-ink bg-white p-5">
+    <form
+      onSubmit={submit}
+      className="flex flex-col gap-4 rounded-2xl border-2 border-ink bg-white p-5"
+    >
       <div>
         <h2 className="text-lg font-bold">Añadir alumno</h2>
         <p className="text-sm text-muted">
-          Para quien paga en la escuela. Si pones su email, cuando entre en la web verá su abono en «Mi cuenta».
+          Para quien paga en la escuela. Si pones su email, cuando entre en la
+          web verá su abono en «Mi cuenta».
         </p>
       </div>
       <div className="grid grid-cols-[repeat(auto-fit,minmax(200px,1fr))] gap-3">
         <Field label="Nombre">
-          <input required value={name} onChange={(e) => setName(e.target.value)} className={inputCls} />
+          <input
+            required
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            className={inputCls}
+          />
         </Field>
         <Field label="Email (opcional)">
-          <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} className={inputCls} />
+          <input
+            type="email"
+            value={email}
+            onChange={(e) => setEmail(e.target.value)}
+            className={inputCls}
+          />
         </Field>
         <Field label="Teléfono (opcional)">
-          <input type="tel" value={phone} onChange={(e) => setPhone(e.target.value)} className={inputCls} />
+          <input
+            type="tel"
+            value={phone}
+            onChange={(e) => setPhone(e.target.value)}
+            className={inputCls}
+          />
         </Field>
       </div>
 
       <div>
         <div className="mb-2 text-xs font-bold text-muted">Clases</div>
         {series.length === 0 ? (
-          <p className="text-sm text-muted">Primero crea las clases en «Clases».</p>
+          <p className="text-sm text-muted">
+            Primero crea las clases en «Clases».
+          </p>
         ) : (
           <div className="grid grid-cols-[repeat(auto-fill,minmax(220px,1fr))] gap-2">
             {series.map((x) => {
@@ -719,7 +915,13 @@ function AddStudent({
                   <input
                     type="checkbox"
                     checked={on}
-                    onChange={(e) => setPicked(e.target.checked ? [...picked, x.id] : picked.filter((id) => id !== x.id))}
+                    onChange={(e) =>
+                      setPicked(
+                        e.target.checked
+                          ? [...picked, x.id]
+                          : picked.filter((id) => id !== x.id),
+                      )
+                    }
                     className="mt-0.5 h-4 w-4"
                   />
                   <span>
@@ -739,7 +941,11 @@ function AddStudent({
       <div className="flex flex-wrap items-end gap-3">
         {needsRole && (
           <Field label="Rol">
-            <select value={role} onChange={(e) => setRole(e.target.value)} className={`${inputCls} w-40`}>
+            <select
+              value={role}
+              onChange={(e) => setRole(e.target.value)}
+              className={`${inputCls} w-40`}
+            >
               <option value="none">Elige…</option>
               <option value="leader">Leader</option>
               <option value="follower">Follower</option>
@@ -749,7 +955,11 @@ function AddStudent({
           </Field>
         )}
         <Field label="Pagado por">
-          <select value={months} onChange={(e) => setMonths(Number(e.target.value))} className={`${inputCls} w-36`}>
+          <select
+            value={months}
+            onChange={(e) => setMonths(Number(e.target.value))}
+            className={`${inputCls} w-36`}
+          >
             {[1, 2, 3, 6, 12].map((m) => (
               <option key={m} value={m}>
                 {m === 1 ? "1 mes" : `${m} meses`}
@@ -758,7 +968,11 @@ function AddStudent({
           </select>
         </Field>
         <Field label="Forma de pago">
-          <select value={payment} onChange={(e) => setPayment(e.target.value)} className={`${inputCls} w-40`}>
+          <select
+            value={payment}
+            onChange={(e) => setPayment(e.target.value)}
+            className={`${inputCls} w-40`}
+          >
             <option value="cash">Efectivo</option>
             <option value="transfer">Transferencia</option>
             <option value="other">Otro</option>
@@ -766,8 +980,14 @@ function AddStudent({
         </Field>
         {studio.enrollment_fee_cents > 0 && (
           <label className="flex h-11 items-center gap-2 text-sm font-semibold">
-            <input type="checkbox" checked={enrollment} onChange={(e) => setEnrollment(e.target.checked)} className="h-5 w-5" />
-            Pagó la matrícula ({formatPrice(studio.enrollment_fee_cents, studio.currency)})
+            <input
+              type="checkbox"
+              checked={enrollment}
+              onChange={(e) => setEnrollment(e.target.checked)}
+              className="h-5 w-5"
+            />
+            Pagó la matrícula (
+            {formatPrice(studio.enrollment_fee_cents, studio.currency)})
           </label>
         )}
       </div>
@@ -787,31 +1007,54 @@ function AddStudent({
           ))}
           {!startNext && quote.first_cents !== quote.monthly_cents && (
             <span className="w-full rounded-xl bg-paper px-3 py-2">
-              Este mes paga <b>{formatPrice(quote.first_cents, studio.currency)}</b>: quedan {quote.sessions_left} de {quote.sessions_total} clases
-              hasta el {dm(quote.period_end)}.
-              {months > 1 ? ` Total por ${months} meses: ${formatPrice(quote.first_cents + quote.monthly_cents * (months - 1), studio.currency)}.` : ""}
+              Este mes paga{" "}
+              <b>{formatPrice(quote.first_cents, studio.currency)}</b>: quedan{" "}
+              {quote.sessions_left} de {quote.sessions_total} clases hasta el{" "}
+              {dm(quote.period_end)}.
+              {months > 1
+                ? ` Total por ${months} meses: ${formatPrice(quote.first_cents + quote.monthly_cents * (months - 1), studio.currency)}.`
+                : ""}
             </span>
           )}
         </div>
       )}
       {n > 0 && plan && (
         <p className="text-sm">
-          {isFullPass(tier) ? `${plan.name} (todas las clases)` : `Abono de ${n} ${n === 1 ? "clase" : "clases"} por semana`}: <b>{formatPrice(plan.price_cents, studio.currency)}</b> al mes
-          {months > 1 ? ` · ${formatPrice(plan.price_cents * months, studio.currency)} por ${months} meses` : ""}
+          {isFullPass(tier)
+            ? `${plan.name} (todas las clases)`
+            : `Abono de ${n} ${n === 1 ? "clase" : "clases"} por semana`}
+          : <b>{formatPrice(plan.price_cents, studio.currency)}</b> al mes
+          {months > 1
+            ? ` · ${formatPrice(plan.price_cents * months, studio.currency)} por ${months} meses`
+            : ""}
         </p>
       )}
       {email.trim() && (
         <label className="flex items-center gap-2 text-sm">
-          <input type="checkbox" checked={welcome} onChange={(e) => setWelcome(e.target.checked)} className="h-5 w-5" />
-          Enviarle un email de bienvenida con sus clases y el enlace a «Mi cuenta»
+          <input
+            type="checkbox"
+            checked={welcome}
+            onChange={(e) => setWelcome(e.target.checked)}
+            className="h-5 w-5"
+          />
+          Enviarle un email de bienvenida con sus clases y el enlace a «Mi
+          cuenta»
         </label>
       )}
       {error && <ErrorBox text={error} />}
       <div className="flex gap-2">
-        <button type="submit" disabled={busy} className="h-11 rounded-xl bg-accent px-5 text-sm font-bold text-on-accent disabled:opacity-40">
+        <button
+          type="submit"
+          disabled={busy}
+          className="h-11 rounded-xl bg-accent px-5 text-sm font-bold text-on-accent disabled:opacity-40"
+        >
           {busy ? "Guardando…" : "Añadir alumno"}
         </button>
-        <button type="button" onClick={onCancel} className="h-11 rounded-xl border border-line px-5 text-sm font-bold">
+        <button
+          type="button"
+          onClick={onCancel}
+          className="h-11 rounded-xl border border-line px-5 text-sm font-bold"
+        >
           Cancelar
         </button>
       </div>
@@ -1337,7 +1580,9 @@ function Prices({ sb, studio }: { sb: SupabaseClient; studio: Studio }) {
   const load = useCallback(async () => {
     const { data, error } = await sb
       .from("plans")
-      .select("id, kind, name, price_cents, classes_per_week, class_count, active, sort")
+      .select(
+        "id, kind, name, price_cents, classes_per_week, class_count, active, sort",
+      )
       .eq("studio_id", studio.id)
       .order("sort");
     if (error) setError(error.message);
@@ -1434,7 +1679,11 @@ function Prices({ sb, studio }: { sb: SupabaseClient; studio: Studio }) {
       </p>
       <div className="flex flex-col gap-2">
         {(plans ?? [])
-          .filter((p) => p.kind !== "trial" && !(p.kind === "monthly_by_classes" && p.classes_per_week === null))
+          .filter(
+            (p) =>
+              p.kind !== "trial" &&
+              !(p.kind === "monthly_by_classes" && p.classes_per_week === null),
+          )
           .map((p) => (
             <PlanRow
               key={p.id}
@@ -1455,7 +1704,13 @@ function Prices({ sb, studio }: { sb: SupabaseClient; studio: Studio }) {
       </div>
 
       <h2 className="mt-2 text-lg font-bold">∞ Full pass</h2>
-      {plans && <FullPassBox key={plans.map((p) => p.id + p.price_cents + p.active).join()} sb={sb} studio={studio} />}
+      {plans && (
+        <FullPassBox
+          key={plans.map((p) => p.id + p.price_cents + p.active).join()}
+          sb={sb}
+          studio={studio}
+        />
+      )}
       <p className="text-xs text-muted">
         La suscripción (cobro automático cada mes) se configura en Ajustes →
         Renovación del abono.
@@ -1569,7 +1824,9 @@ function FullPassBox({ sb, studio }: { sb: SupabaseClient; studio: Studio }) {
   const load = useCallback(async () => {
     const { data } = await sb
       .from("plans")
-      .select("id, kind, name, price_cents, classes_per_week, class_count, active, sort")
+      .select(
+        "id, kind, name, price_cents, classes_per_week, class_count, active, sort",
+      )
       .eq("studio_id", studio.id)
       .eq("kind", "monthly_by_classes")
       .is("classes_per_week", null)
@@ -1593,7 +1850,10 @@ function FullPassBox({ sb, studio }: { sb: SupabaseClient; studio: Studio }) {
   async function setOn(value: boolean) {
     setError(null);
     if (plan) {
-      const { error } = await sb.from("plans").update({ active: value }).eq("id", plan.id);
+      const { error } = await sb
+        .from("plans")
+        .update({ active: value })
+        .eq("id", plan.id);
       if (error) setError(error.message);
     } else if (value) {
       const { error } = await sb.from("plans").insert({
@@ -1635,10 +1895,16 @@ function FullPassBox({ sb, studio }: { sb: SupabaseClient; studio: Studio }) {
   return (
     <div className="flex flex-col gap-3 rounded-2xl bg-white p-5">
       <p className="text-sm text-muted">
-        Un precio fijo al mes y el alumno va a todas las clases que quiera. Al elegir clases en tu web, el precio pasa
-        solo al Full pass cuando llega al número de clases que indiques o cuando sale más barato que pagar por clases.
+        Un precio fijo al mes y el alumno va a todas las clases que quiera. Al
+        elegir clases en tu web, el precio pasa solo al Full pass cuando llega
+        al número de clases que indiques o cuando sale más barato que pagar por
+        clases.
       </p>
-      <div className="flex gap-2" role="radiogroup" aria-label="¿Ofreces Full pass?">
+      <div
+        className="flex gap-2"
+        role="radiogroup"
+        aria-label="¿Ofreces Full pass?"
+      >
         {[true, false].map((v) => (
           <button
             key={String(v)}
@@ -1655,7 +1921,11 @@ function FullPassBox({ sb, studio }: { sb: SupabaseClient; studio: Studio }) {
       {on && (
         <form onSubmit={save} className="flex flex-wrap items-end gap-3">
           <Field label="Nombre">
-            <input value={name} onChange={(e) => setName(e.target.value)} className={`${inputCls} w-44`} />
+            <input
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              className={`${inputCls} w-44`}
+            />
           </Field>
           <Field label="Clases por semana">
             <span
@@ -1684,13 +1954,18 @@ function FullPassBox({ sb, studio }: { sb: SupabaseClient; studio: Studio }) {
               className={`${inputCls} w-36`}
             />
           </Field>
-          <button type="submit" className="h-11 rounded-xl bg-ink px-4 text-sm font-bold text-white">
+          <button
+            type="submit"
+            className="h-11 rounded-xl bg-ink px-4 text-sm font-bold text-white"
+          >
             {msg ?? "Guardar"}
           </button>
         </form>
       )}
       {on && plan && plan.price_cents === 0 && (
-        <p className="text-sm font-semibold text-accent-text">Pon el precio del Full pass.</p>
+        <p className="text-sm font-semibold text-accent-text">
+          Pon el precio del Full pass.
+        </p>
       )}
       {error && <ErrorBox text={error} />}
     </div>
@@ -1698,7 +1973,13 @@ function FullPassBox({ sb, studio }: { sb: SupabaseClient; studio: Studio }) {
 }
 
 /** Reglas de las recuperaciones (como la normativa de Freedom: 23 h, 7 días). */
-function RecoveryRulesBox({ sb, studio }: { sb: SupabaseClient; studio: Studio }) {
+function RecoveryRulesBox({
+  sb,
+  studio,
+}: {
+  sb: SupabaseClient;
+  studio: Studio;
+}) {
   const [hours, setHours] = useState("");
   const [days, setDays] = useState("");
   const [msg, setMsg] = useState<string | null>(null);
@@ -1723,7 +2004,10 @@ function RecoveryRulesBox({ sb, studio }: { sb: SupabaseClient; studio: Studio }
         setError(null);
         const { error } = await sb
           .from("studios")
-          .update({ recover_notice_hours: Number(hours), recover_window_days: Number(days) })
+          .update({
+            recover_notice_hours: Number(hours),
+            recover_window_days: Number(days),
+          })
           .eq("id", studio.id);
         if (error) setError(error.message);
         else {
@@ -1736,18 +2020,38 @@ function RecoveryRulesBox({ sb, studio }: { sb: SupabaseClient; studio: Studio }
       <div>
         <h2 className="text-base font-bold">Recuperaciones</h2>
         <p className="mt-1 text-sm text-muted">
-          El alumno pulsa «No voy» en su cuenta. Si avisa a tiempo, puede recuperar la clase otro día: la misma clase, en su nivel o
-          uno inferior, si hay plaza. Si avisa tarde, la clase cuenta como hecha.
+          El alumno pulsa «No voy» en su cuenta. Si avisa a tiempo, puede
+          recuperar la clase otro día: la misma clase, en su nivel o uno
+          inferior, si hay plaza. Si avisa tarde, la clase cuenta como hecha.
         </p>
       </div>
       <div className="flex flex-wrap items-end gap-3">
         <Field label="Avisar al menos (horas antes)">
-          <input type="number" min={0} max={168} required value={hours} onChange={(e) => setHours(e.target.value)} className={`${inputCls} w-40`} />
+          <input
+            type="number"
+            min={0}
+            max={168}
+            required
+            value={hours}
+            onChange={(e) => setHours(e.target.value)}
+            className={`${inputCls} w-40`}
+          />
         </Field>
         <Field label="Recuperar en los siguientes (días)">
-          <input type="number" min={1} max={60} required value={days} onChange={(e) => setDays(e.target.value)} className={`${inputCls} w-40`} />
+          <input
+            type="number"
+            min={1}
+            max={60}
+            required
+            value={days}
+            onChange={(e) => setDays(e.target.value)}
+            className={`${inputCls} w-40`}
+          />
         </Field>
-        <button type="submit" className="h-11 rounded-xl bg-ink px-4 text-sm font-bold text-white">
+        <button
+          type="submit"
+          className="h-11 rounded-xl bg-ink px-4 text-sm font-bold text-white"
+        >
           {msg ?? "Guardar"}
         </button>
       </div>
@@ -1772,8 +2076,9 @@ function TestModeBox({ sb, studio }: { sb: SupabaseClient; studio: Studio }) {
       <div className="max-w-xl">
         <h2 className="text-base font-bold">Modo prueba</h2>
         <p className="mt-1 text-sm text-muted">
-          Tus alumnos verán arriba: «Estamos probando el sistema. Si algo no funciona, escríbenos» con el email de la escuela.
-          Útil las primeras semanas.
+          Tus alumnos verán arriba: «Estamos probando el sistema. Si algo no
+          funciona, escríbenos» con el email de la escuela. Útil las primeras
+          semanas.
         </p>
       </div>
       <button
@@ -1781,7 +2086,10 @@ function TestModeBox({ sb, studio }: { sb: SupabaseClient; studio: Studio }) {
         role="switch"
         aria-checked={on}
         onClick={async () => {
-          const { error } = await sb.from("studios").update({ test_mode: !on }).eq("id", studio.id);
+          const { error } = await sb
+            .from("studios")
+            .update({ test_mode: !on })
+            .eq("id", studio.id);
           if (!error) setOn(!on);
         }}
         className={`h-11 rounded-xl px-5 text-sm font-bold ${on ? "bg-few text-white" : "border border-line"}`}
@@ -1793,8 +2101,19 @@ function TestModeBox({ sb, studio }: { sb: SupabaseClient; studio: Studio }) {
 }
 
 /** Mes natural o 30 días, y qué paga quien empieza a mitad de mes. */
-function AbonoPeriodBox({ sb, studio }: { sb: SupabaseClient; studio: Studio }) {
-  type Cfg = { abono_period: "calendar" | "rolling"; prorate_mode: "proportional" | "per_class"; single_class_cents: number; next_month_from_day: number | null };
+function AbonoPeriodBox({
+  sb,
+  studio,
+}: {
+  sb: SupabaseClient;
+  studio: Studio;
+}) {
+  type Cfg = {
+    abono_period: "calendar" | "rolling";
+    prorate_mode: "proportional" | "per_class";
+    single_class_cents: number;
+    next_month_from_day: number | null;
+  };
   const [cfg, setCfg] = useState<Cfg | null>(null);
   const [single, setSingle] = useState("");
   const [fromDay, setFromDay] = useState("");
@@ -1803,7 +2122,9 @@ function AbonoPeriodBox({ sb, studio }: { sb: SupabaseClient; studio: Studio }) 
 
   useEffect(() => {
     sb.from("studios")
-      .select("abono_period, prorate_mode, single_class_cents, next_month_from_day")
+      .select(
+        "abono_period, prorate_mode, single_class_cents, next_month_from_day",
+      )
       .eq("id", studio.id)
       .maybeSingle()
       .then(({ data, error }) => {
@@ -1813,14 +2134,19 @@ function AbonoPeriodBox({ sb, studio }: { sb: SupabaseClient; studio: Studio }) 
         }
         const c = data as Cfg;
         setCfg(c);
-        setSingle(c.single_class_cents ? String(c.single_class_cents / 100) : "");
+        setSingle(
+          c.single_class_cents ? String(c.single_class_cents / 100) : "",
+        );
         setFromDay(c.next_month_from_day ? String(c.next_month_from_day) : "");
       });
   }, [sb, studio.id]);
 
   async function save(patch: Partial<Cfg>) {
     setError(null);
-    const { error } = await sb.from("studios").update(patch).eq("id", studio.id);
+    const { error } = await sb
+      .from("studios")
+      .update(patch)
+      .eq("id", studio.id);
     if (error) setError(error.message);
     else {
       setCfg((c) => (c ? { ...c, ...patch } : c));
@@ -1829,7 +2155,12 @@ function AbonoPeriodBox({ sb, studio }: { sb: SupabaseClient; studio: Studio }) 
     }
   }
 
-  const choice = (on: boolean, label: string, hint: string, onClick: () => void) => (
+  const choice = (
+    on: boolean,
+    label: string,
+    hint: string,
+    onClick: () => void,
+  ) => (
     <button
       type="button"
       role="radio"
@@ -1846,24 +2177,42 @@ function AbonoPeriodBox({ sb, studio }: { sb: SupabaseClient; studio: Studio }) 
     <div className="flex flex-col gap-4 rounded-2xl bg-white p-5">
       <div className="flex items-baseline justify-between gap-2">
         <h2 className="text-base font-bold">Periodo del abono</h2>
-        {msg && <span className="text-sm font-semibold text-ok-text">{msg}</span>}
+        {msg && (
+          <span className="text-sm font-semibold text-ok-text">{msg}</span>
+        )}
       </div>
       {cfg && (
         <>
-          <div className="grid gap-2 sm:grid-cols-2" role="radiogroup" aria-label="Periodo del abono">
-            {choice(cfg.abono_period === "calendar", "Mes natural (del 1 al último día)", "Todos pagan a primeros de mes. Lo más habitual.", () =>
-              save({ abono_period: "calendar" }),
+          <div
+            className="grid gap-2 sm:grid-cols-2"
+            role="radiogroup"
+            aria-label="Periodo del abono"
+          >
+            {choice(
+              cfg.abono_period === "calendar",
+              "Mes natural (del 1 al último día)",
+              "Todos pagan a primeros de mes. Lo más habitual.",
+              () => save({ abono_period: "calendar" }),
             )}
-            {choice(cfg.abono_period === "rolling", "Un mes desde que paga", "Cada alumno tiene su propia fecha (p. ej. del 20 al 20).", () =>
-              save({ abono_period: "rolling" }),
+            {choice(
+              cfg.abono_period === "rolling",
+              "Un mes desde que paga",
+              "Cada alumno tiene su propia fecha (p. ej. del 20 al 20).",
+              () => save({ abono_period: "rolling" }),
             )}
           </div>
 
           {cfg.abono_period === "calendar" && (
             <>
               <div className="flex flex-col gap-2">
-                <b className="text-sm">Si alguien empieza a mitad de mes, paga…</b>
-                <div className="grid gap-2 sm:grid-cols-2" role="radiogroup" aria-label="Precio a mitad de mes">
+                <b className="text-sm">
+                  Si alguien empieza a mitad de mes, paga…
+                </b>
+                <div
+                  className="grid gap-2 sm:grid-cols-2"
+                  role="radiogroup"
+                  aria-label="Precio a mitad de mes"
+                >
                   {choice(
                     cfg.prorate_mode === "proportional",
                     "La parte proporcional",
@@ -1881,14 +2230,27 @@ function AbonoPeriodBox({ sb, studio }: { sb: SupabaseClient; studio: Studio }) 
                   <form
                     onSubmit={(e) => {
                       e.preventDefault();
-                      save({ single_class_cents: Math.round(Number(single.replace(",", ".") || 0) * 100) });
+                      save({
+                        single_class_cents: Math.round(
+                          Number(single.replace(",", ".") || 0) * 100,
+                        ),
+                      });
                     }}
                     className="flex flex-wrap items-end gap-3"
                   >
                     <Field label={`Precio de una clase (${studio.currency})`}>
-                      <input required inputMode="decimal" value={single} onChange={(e) => setSingle(e.target.value)} className={`${inputCls} w-32`} />
+                      <input
+                        required
+                        inputMode="decimal"
+                        value={single}
+                        onChange={(e) => setSingle(e.target.value)}
+                        className={`${inputCls} w-32`}
+                      />
                     </Field>
-                    <button type="submit" className="h-11 rounded-xl bg-ink px-4 text-sm font-bold text-white">
+                    <button
+                      type="submit"
+                      className="h-11 rounded-xl bg-ink px-4 text-sm font-bold text-white"
+                    >
                       Guardar
                     </button>
                   </form>
@@ -1898,20 +2260,37 @@ function AbonoPeriodBox({ sb, studio }: { sb: SupabaseClient; studio: Studio }) 
               <form
                 onSubmit={(e) => {
                   e.preventDefault();
-                  save({ next_month_from_day: fromDay === "" ? null : Math.min(31, Math.max(1, Number(fromDay))) });
+                  save({
+                    next_month_from_day:
+                      fromDay === ""
+                        ? null
+                        : Math.min(31, Math.max(1, Number(fromDay))),
+                  });
                 }}
                 className="flex flex-col gap-2"
               >
                 <b className="text-sm">Ofrecer «empezar el mes que viene»</b>
                 <p className="text-xs text-muted">
-                  Desde ese día del mes, el alumno elige: empezar ya (pagando solo lo que queda) o empezar el día 1 del mes siguiente.
-                  Vacío = no se ofrece.
+                  Desde ese día del mes, el alumno elige: empezar ya (pagando
+                  solo lo que queda) o empezar el día 1 del mes siguiente. Vacío
+                  = no se ofrece.
                 </p>
                 <div className="flex flex-wrap items-end gap-3">
                   <Field label="A partir del día">
-                    <input type="number" min={1} max={31} value={fromDay} placeholder="p. ej. 20" onChange={(e) => setFromDay(e.target.value)} className={`${inputCls} w-32`} />
+                    <input
+                      type="number"
+                      min={1}
+                      max={31}
+                      value={fromDay}
+                      placeholder="p. ej. 20"
+                      onChange={(e) => setFromDay(e.target.value)}
+                      className={`${inputCls} w-32`}
+                    />
                   </Field>
-                  <button type="submit" className="h-11 rounded-xl bg-ink px-4 text-sm font-bold text-white">
+                  <button
+                    type="submit"
+                    className="h-11 rounded-xl bg-ink px-4 text-sm font-bold text-white"
+                  >
                     Guardar
                   </button>
                 </div>
@@ -1927,7 +2306,12 @@ function AbonoPeriodBox({ sb, studio }: { sb: SupabaseClient; studio: Studio }) 
 
 /** Festivos y cierres: días en que no hay ninguna clase. */
 function HolidaysBox({ sb, studio }: { sb: SupabaseClient; studio: Studio }) {
-  type Closure = { id: string; date_from: string; date_to: string; reason: string | null };
+  type Closure = {
+    id: string;
+    date_from: string;
+    date_to: string;
+    reason: string | null;
+  };
   const today = new Date().toISOString().slice(0, 10);
   const [list, setList] = useState<Closure[] | null>(null);
   const [from, setFrom] = useState("");
@@ -1962,7 +2346,13 @@ function HolidaysBox({ sb, studio }: { sb: SupabaseClient; studio: Studio }) {
     }
     const { error } = await sb
       .from("class_cancellations")
-      .insert({ studio_id: studio.id, series_id: null, date_from: from, date_to: end, reason: reason.trim() || null });
+      .insert({
+        studio_id: studio.id,
+        series_id: null,
+        date_from: from,
+        date_to: end,
+        reason: reason.trim() || null,
+      });
     if (error) setError(error.message);
     else {
       setFrom("");
@@ -1973,15 +2363,24 @@ function HolidaysBox({ sb, studio }: { sb: SupabaseClient; studio: Studio }) {
   }
 
   async function remove(c: Closure) {
-    if (!window.confirm("¿Quitar este cierre? Ese día volverá a haber clases.")) return;
-    const { error } = await sb.from("class_cancellations").delete().eq("id", c.id);
+    if (!window.confirm("¿Quitar este cierre? Ese día volverá a haber clases."))
+      return;
+    const { error } = await sb
+      .from("class_cancellations")
+      .delete()
+      .eq("id", c.id);
     if (error) setError(error.message);
     load();
   }
 
   const fmt = (iso: string) => {
     const [y, m, d] = iso.split("-").map(Number);
-    return new Date(Date.UTC(y, m - 1, d, 12)).toLocaleDateString("es-ES", { weekday: "short", day: "numeric", month: "long", timeZone: "UTC" });
+    return new Date(Date.UTC(y, m - 1, d, 12)).toLocaleDateString("es-ES", {
+      weekday: "short",
+      day: "numeric",
+      month: "long",
+      timeZone: "UTC",
+    });
   };
 
   return (
@@ -1989,22 +2388,34 @@ function HolidaysBox({ sb, studio }: { sb: SupabaseClient; studio: Studio }) {
       <div>
         <h2 className="text-base font-bold">Días sin clase</h2>
         <p className="mt-1 text-sm text-muted">
-          Festivos, vacaciones, cierres. Esos días no hay ninguna clase: lo ven los alumnos en el horario y en «Mi cuenta».
-          Para cancelar solo una clase, ve a Asistencia, abre ese día y pulsa «Cancelar esta clase».
+          Festivos, vacaciones, cierres. Esos días no hay ninguna clase: lo ven
+          los alumnos en el horario y en «Mi cuenta». Para cancelar solo una
+          clase, ve a Asistencia, abre ese día y pulsa «Cancelar esta clase».
         </p>
       </div>
       {list && list.length > 0 && (
         <ul className="flex flex-col">
           {list.map((c) => (
-            <li key={c.id} className="flex flex-wrap items-center justify-between gap-2 border-t border-line py-2 text-sm">
+            <li
+              key={c.id}
+              className="flex flex-wrap items-center justify-between gap-2 border-t border-line py-2 text-sm"
+            >
               <span>
                 <b>{c.reason || "Cerrado"}</b>
                 <span className="text-muted">
                   {" "}
-                  · {c.date_from === c.date_to ? fmt(c.date_from) : `${fmt(c.date_from)} – ${fmt(c.date_to)}`}
+                  ·{" "}
+                  {c.date_from === c.date_to
+                    ? fmt(c.date_from)
+                    : `${fmt(c.date_from)} – ${fmt(c.date_to)}`}
                 </span>
               </span>
-              <button type="button" onClick={() => remove(c)} aria-label="Quitar" className="text-muted hover:text-accent-text">
+              <button
+                type="button"
+                onClick={() => remove(c)}
+                aria-label="Quitar"
+                className="text-muted hover:text-accent-text"
+              >
                 ✕
               </button>
             </li>
@@ -2013,15 +2424,36 @@ function HolidaysBox({ sb, studio }: { sb: SupabaseClient; studio: Studio }) {
       )}
       <form onSubmit={add} className="flex flex-wrap items-end gap-3">
         <Field label="Desde">
-          <input type="date" required min={today} value={from} onChange={(e) => setFrom(e.target.value)} className={`${inputCls} w-44`} />
+          <input
+            type="date"
+            required
+            min={today}
+            value={from}
+            onChange={(e) => setFrom(e.target.value)}
+            className={`${inputCls} w-44`}
+          />
         </Field>
         <Field label="Hasta (si son varios días)">
-          <input type="date" min={from || today} value={to} onChange={(e) => setTo(e.target.value)} className={`${inputCls} w-44`} />
+          <input
+            type="date"
+            min={from || today}
+            value={to}
+            onChange={(e) => setTo(e.target.value)}
+            className={`${inputCls} w-44`}
+          />
         </Field>
         <Field label="Motivo">
-          <input value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Navidad, festivo…" className={`${inputCls} w-48`} />
+          <input
+            value={reason}
+            onChange={(e) => setReason(e.target.value)}
+            placeholder="Navidad, festivo…"
+            className={`${inputCls} w-48`}
+          />
         </Field>
-        <button type="submit" className="h-11 rounded-xl bg-ink px-4 text-sm font-bold text-white">
+        <button
+          type="submit"
+          className="h-11 rounded-xl bg-ink px-4 text-sm font-bold text-white"
+        >
           Añadir
         </button>
       </form>
@@ -2050,13 +2482,18 @@ const RENEWAL: [Studio["renewal_mode"], string, string][] = [
   ],
 ];
 
-const COMING_SOON = ["room_rental", "online", "payments"];
+const COMING_SOON = ["online", "payments"];
 
 const MODULES: [string, string, string][] = [
   [
     "private",
     "Clases particulares",
     "Reservas de clases privadas con tus profesores. Aparece la sección «Clases particulares» en el panel y en tu web.",
+  ],
+  [
+    "room_rental",
+    "Alquiler de salas",
+    "Alquilas tus salas por horas para ensayos o clases. Aparece «Alquiler de salas» en el panel y en tu web.",
   ],
   [
     "recoveries",
@@ -2082,11 +2519,6 @@ const MODULES: [string, string, string][] = [
     "payments",
     "Pagos online",
     "Los alumnos pagan al reservar (se activará con Stripe).",
-  ],
-  [
-    "room_rental",
-    "Alquiler de salas",
-    "Personas de fuera reservan y pagan una sala por horas.",
   ],
   [
     "online",
@@ -2169,7 +2601,9 @@ function Settings({
     const patch = {
       name,
       cancel_hours: Number(hours),
-      ...((contact.trim() || null) !== studio.contact_email ? { contact_email: contact.trim() || null } : {}),
+      ...((contact.trim() || null) !== studio.contact_email
+        ? { contact_email: contact.trim() || null }
+        : {}),
     };
     const { error } = await sb
       .from("studios")
@@ -2188,7 +2622,11 @@ function Settings({
       <h1 className="font-display text-2xl font-bold sm:text-3xl">Ajustes</h1>
       {error && <ErrorBox text={error} />}
 
-      <PasswordBox sb={sb} title="Tu contraseña" text="Para entrar al panel con email y contraseña, sin esperar el enlace. Tu navegador puede guardarla." />
+      <PasswordBox
+        sb={sb}
+        title="Tu contraseña"
+        text="Para entrar al panel con email y contraseña, sin esperar el enlace. Tu navegador puede guardarla."
+      />
 
       <form
         onSubmit={saveStudio}
@@ -2369,11 +2807,15 @@ function Appearance({
   onSaved: (s: Studio) => void;
 }) {
   const [accent, setAccent] = useState(studio.accent_color || "#b8235a");
+  const [gradient, setGradient] = useState<string | null>(
+    studio.accent_gradient ?? null,
+  );
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const dirty =
-    accent.toLowerCase() !== (studio.accent_color || "").toLowerCase();
+    accent.toLowerCase() !== (studio.accent_color || "").toLowerCase() ||
+    gradient !== (studio.accent_gradient ?? null);
   const lowContrast = contrast(accent, "#ffffff") < 3;
 
   function flash(text: string) {
@@ -2387,9 +2829,26 @@ function Appearance({
       .from("studios")
       .update({ accent_color: accent })
       .eq("id", studio.id);
-    if (error) setError(error.message);
-    else {
-      onSaved({ ...studio, accent_color: accent });
+    if (error) {
+      setError(error.message);
+      return;
+    }
+    if (gradient !== (studio.accent_gradient ?? null)) {
+      const g = await sb
+        .from("studios")
+        .update({ accent_gradient: gradient })
+        .eq("id", studio.id);
+      if (g.error) {
+        setError(
+          g.error.message.includes("accent_gradient")
+            ? "Para los degradados falta ejecutar la migración 0027 en Supabase."
+            : g.error.message,
+        );
+        return;
+      }
+    }
+    {
+      onSaved({ ...studio, accent_color: accent, accent_gradient: gradient });
       flash("Color guardado ✓");
     }
   }
@@ -2479,13 +2938,17 @@ function Appearance({
               aria-label="Colores listos"
             >
               {THEME_PRESETS.map((p) => {
-                const on = p.accent.toLowerCase() === accent.toLowerCase();
+                const on =
+                  !gradient && p.accent.toLowerCase() === accent.toLowerCase();
                 return (
                   <button
                     key={p.key}
                     type="button"
                     aria-pressed={on}
-                    onClick={() => setAccent(p.accent)}
+                    onClick={() => {
+                      setAccent(p.accent);
+                      setGradient(null);
+                    }}
                     className={`flex flex-col items-center gap-1.5 rounded-xl border p-2 text-xs font-semibold ${
                       on ? "border-2 border-ink" : "border-line"
                     }`}
@@ -2500,12 +2963,46 @@ function Appearance({
               })}
             </div>
 
+            <h3 className="mt-4 text-sm font-bold">Degradados</h3>
+            <div
+              className="mt-2 grid grid-cols-[repeat(auto-fill,minmax(88px,1fr))] gap-2"
+              role="group"
+              aria-label="Degradados"
+            >
+              {GRADIENT_PRESETS.map((g) => {
+                const on = gradient === g.key;
+                return (
+                  <button
+                    key={g.key}
+                    type="button"
+                    aria-pressed={on}
+                    onClick={() => {
+                      setGradient(g.key);
+                      setAccent(g.base);
+                    }}
+                    className={`flex flex-col items-center gap-1.5 rounded-xl border p-2 text-xs font-semibold ${
+                      on ? "border-2 border-ink" : "border-line"
+                    }`}
+                  >
+                    <span
+                      className="h-8 w-full rounded-lg"
+                      style={{ background: g.css }}
+                    />
+                    {g.name}
+                  </button>
+                );
+              })}
+            </div>
+
             <div className="mt-4 flex flex-wrap items-center gap-3">
               <label className="flex items-center gap-2 text-sm font-bold">
                 <input
                   type="color"
                   value={accent}
-                  onChange={(e) => setAccent(e.target.value)}
+                  onChange={(e) => {
+                    setAccent(e.target.value);
+                    setGradient(null);
+                  }}
                   className="h-11 w-14 cursor-pointer rounded-lg border border-line bg-white p-1"
                 />
                 Otro color
@@ -2533,7 +3030,10 @@ function Appearance({
               {dirty && (
                 <button
                   type="button"
-                  onClick={() => setAccent(studio.accent_color)}
+                  onClick={() => {
+                    setAccent(studio.accent_color);
+                    setGradient(studio.accent_gradient ?? null);
+                  }}
                   className="text-sm underline"
                 >
                   Deshacer
@@ -2553,7 +3053,7 @@ function Appearance({
               PNG, JPG o WebP, hasta 2 MB. Mejor con fondo transparente.
             </p>
             <div className="mt-4 flex flex-wrap items-center gap-4">
-              <div className="flex h-16 min-w-16 items-center justify-center rounded-xl bg-ink px-3">
+              <div className="flex h-16 w-16 items-center justify-center rounded-xl bg-ink">
                 <StudioLogo
                   name={studio.name}
                   logoUrl={studio.logo_url}
@@ -2590,7 +3090,7 @@ function Appearance({
         <div className="min-w-0 flex-[1_1_300px]">
           <div className="mb-2 text-xs font-bold text-muted">Vista previa</div>
           <div
-            style={themeVars(accent)}
+            style={themeVars(accent, gradient)}
             className="overflow-hidden rounded-2xl border border-line bg-cream"
           >
             <div className="flex items-center gap-2.5 bg-ink px-4 py-3 text-white">

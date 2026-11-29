@@ -2,7 +2,7 @@ import { Suspense } from "react";
 import { notFound } from "next/navigation";
 import StudioHeader from "@/components/StudioHeader";
 import { supabaseConfig } from "@/lib/config";
-import { privateEnabled } from "@/lib/private";
+import { studioExtras } from "@/lib/sections";
 import { getSupabase } from "@/lib/supabase";
 import { themeVars } from "@/lib/theme";
 import StudentAccount, { type AccountStudio } from "./StudentAccount";
@@ -27,11 +27,11 @@ async function Loader({ params }: { params: Promise<{ slug: string }> }) {
     .eq("slug", slug)
     .maybeSingle();
   if (!studio) notFound();
-  const showPrivate = await privateEnabled(studio.id);
+  const extras = await studioExtras(studio.id);
 
   return (
-    <div style={themeVars(studio.accent_color)} className="flex flex-1 flex-col">
-      <StudioHeader name={studio.name} logoUrl={studio.logo_url} slug={studio.slug} showPrivate={showPrivate} current="cuenta" />
+    <div style={themeVars(studio.accent_color, extras.gradient)} className="flex flex-1 flex-col">
+      <StudioHeader name={studio.name} logoUrl={studio.logo_url} slug={studio.slug} showPrivate={extras.showPrivate} showRooms={extras.showRooms} current="cuenta" />
       <StudentAccount studio={studio as AccountStudio} cfg={supabaseConfig()} />
     </div>
   );

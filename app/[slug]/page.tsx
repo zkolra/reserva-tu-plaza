@@ -4,7 +4,7 @@ import { loadStudio } from "@/lib/supabase";
 import { supabaseConfig } from "@/lib/config";
 import ClassSelector from "./ClassSelector";
 import StudioHeader from "@/components/StudioHeader";
-import { privateEnabled } from "@/lib/private";
+import { studioExtras } from "@/lib/sections";
 import { themeVars } from "@/lib/theme";
 
 export default function StudioSchedulePage({ params }: PageProps<"/[slug]">) {
@@ -19,15 +19,16 @@ async function StudioSchedule({ params }: { params: Promise<{ slug: string }> })
   const { slug } = await params;
   const data = await loadStudio(slug);
   if (!data) notFound();
-  const showPrivate = await privateEnabled(data.studio.id);
+  const extras = await studioExtras(data.studio.id);
 
   return (
-    <div style={themeVars(data.studio.accent_color)} className="flex flex-1 flex-col">
+    <div style={themeVars(data.studio.accent_color, extras.gradient)} className="flex flex-1 flex-col">
       <StudioHeader
         name={data.studio.name}
         logoUrl={data.studio.logo_url}
         slug={data.studio.slug}
-        showPrivate={showPrivate}
+        showPrivate={extras.showPrivate}
+        showRooms={extras.showRooms}
         current="horario"
       />
       <ClassSelector data={data} supabaseConfig={supabaseConfig()} />

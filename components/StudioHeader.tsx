@@ -7,13 +7,15 @@ export default function StudioHeader({
   logoUrl,
   slug,
   showPrivate,
+  showRooms = false,
   current,
 }: {
   name: string;
   logoUrl: string | null;
   slug: string;
   showPrivate: boolean;
-  current: "horario" | "particulares" | "cuenta";
+  showRooms?: boolean;
+  current: "horario" | "particulares" | "salas" | "cuenta";
 }) {
   const link = (href: string, label: string, on: boolean) => (
     <Link
@@ -32,8 +34,9 @@ export default function StudioHeader({
           <div className="font-bold">{name}</div>
         </div>
         <nav aria-label="Secciones" className="flex flex-wrap gap-1">
-          {link(`/${slug}`, showPrivate ? "Clases en grupo" : "Horario", current === "horario")}
+          {link(`/${slug}`, showPrivate || showRooms ? "Clases en grupo" : "Horario", current === "horario")}
           {showPrivate && link(`/${slug}/particulares`, "Clases particulares", current === "particulares")}
+          {showRooms && link(`/${slug}/salas`, "Alquiler de salas", current === "salas")}
           {link(`/${slug}/cuenta`, "Mi cuenta", current === "cuenta")}
         </nav>
       </div>

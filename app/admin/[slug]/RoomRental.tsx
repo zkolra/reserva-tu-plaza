@@ -1,0 +1,776 @@
+"use client";
+
+import type { SupabaseClient } from "@supabase/supabase-js";
+import { useCallback, useEffect, useState } from "react";
+import { formatPrice } from "@/lib/pricing";
+import { formatInTz, localDate, localToIso } from "@/lib/private";
+import { durationLabel, hm } from "@/lib/rooms";
+
+type StudioLite = {
+  id: string;
+  slug: string;
+  currency: string;
+  timezone?: string | null;
+};
+type Room = {
+  id: string;
+  name: string;
+  capacity: number | null;
+  rentable: boolean;
+  rent_price_cents: number;
+  description: string | null;
+};
+type Rules = {
+  rent_open: string;
+  rent_close: string;
+  rent_min_minutes: number;
+  rent_requires_confirmation: boolean;
+  rent_rules: string | null;
+};
+type Booking = {
+  id: string;
+  room_id: string | null;
+  room_name: string;
+  starts_at: string;
+  ends_at: string;
+  user_id: string | null;
+  guest_name: string | null;
+  guest_email: string | null;
+  guest_phone: string | null;
+  purpose: string | null;
+  status: string;
+  price_cents: number;
+};
+type Sub = "reservas" | "salas" | "normas";
+
+export default function RoomRental({
+  sb,
+  studio,
+}: {
+  sb: SupabaseClient;
+  studio: StudioLite;
+}) {
+  const tz = studio.timezone || "Europe/Madrid";
+  const [rooms, setRooms] = useState<Room[] | null>(null);
+  const [rules, setRules] = useState<Rules | null>(null);
+  const [bookings, setBookings] = useState<Booking[]>([]);
+  const [sub, setSub] = useState<Sub>("reservas");
+  const [error, setError] = useState<string | null>(null);
+
+  const load = useCallback(async () => {
+    try {
+      const [r, s, b] = await Promise.all([
+        sb
+          .from("rooms")
+          .select("id, name, capacity, rentable, rent_price_cents, description")
+          .eq("studio_id", studio.id)
+          .order("sort")
+          .order("name"),
+        sb
+          .from("studios")
+          .select(
+            "rent_open, rent_close, rent_min_minutes, rent_requires_confirmation, rent_rules",
+          )
+          .eq("id", studio.id)
+          .single(),
+        sb
+          .from("room_bookings")
+          .select(
+            "id, room_id, room_name, starts_at, ends_at, user_id, guest_name, guest_email, guest_phone, purpose, status, price_cents",
+          )
+          .eq("studio_id", studio.id)
+          .neq("status", "cancelled")
+          .gte("ends_at", new Date(Date.now() - 864e5).toISOString())
+          .order("starts_at"),
+      ]);
+      const firstError = [r, s, b].find((x) => x.error)?.error;
+      if (firstError)
+        setError(
+          firstError.message.includes("does not exist")
+            ? "Falta ejecutar la migración 0027 en Supabase."
+            : firstError.message,
+        );
+      setRooms((r.data ?? []) as Room[]);
+      setRules((s.data as Rules) ?? null);
+      setBookings((b.data ?? []) as Booking[]);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+      setRooms([]);
+    }
+  }, [sb, studio.id]);
+
+  useEffect(() => {
+    load();
+  }, [load]);
+
+  if (rooms === null) return <p className="text-muted">Cargando…</p>;
+
+  const pending = bookings.filter((b) => b.status === "pending").length;
+  const subs: [Sub, string][] = [
+    ["reservas", pending ? `Reservas (${pending} por confirmar)` : "Reservas"],
+    ["salas", "Salas y precios"],
+    ["normas", "Horario y normas"],
+  ];
+
+  return (
+    <section className="flex flex-col gap-5">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h1 className="font-display text-2xl font-bold sm:text-3xl">
+          Alquiler de salas
+        </h1>
+        <a
+          href={`/${studio.slug}/salas`}
+          target="_blank"
+          className="text-sm font-semibold underline"
+        >
+          Ver la página de alquiler ↗
+        </a>
+      </div>
+      <div
+        className="flex flex-wrap gap-1 rounded-xl bg-white p-1"
+        role="tablist"
+      >
+        {subs.map(([key, label]) => (
+          <button
+            key={key}
+            type="button"
+            role="tab"
+            aria-selected={sub === key}
+            onClick={() => setSub(key)}
+            className={`h-10 rounded-lg px-3 text-sm font-bold ${sub === key ? "bg-ink text-white" : ""}`}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+      {error && <ErrorBox text={error} />}
+      {sub === "reservas" && (
+        <Bookings
+          sb={sb}
+          studio={studio}
+          tz={tz}
+          rooms={rooms}
+          bookings={bookings}
+          onChanged={load}
+        />
+      )}
+      {sub === "salas" && (
+        <RoomsSetup sb={sb} studio={studio} rooms={rooms} onChanged={load} />
+      )}
+      {sub === "normas" && rules && (
+        <RulesBox sb={sb} studio={studio} rules={rules} onChanged={load} />
+      )}
+    </section>
+  );
+}
+
+/* ── Reservas: por confirmar, próximas y apuntar una a mano ── */
+function Bookings({
+  sb,
+  studio,
+  tz,
+  rooms,
+  bookings,
+  onChanged,
+}: {
+  sb: SupabaseClient;
+  studio: StudioLite;
+  tz: string;
+  rooms: Room[];
+  bookings: Booking[];
+  onChanged: () => void;
+}) {
+  const [adding, setAdding] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const when = (ts: string) =>
+    formatInTz(ts, tz, {
+      weekday: "short",
+      day: "numeric",
+      month: "short",
+      hour: "2-digit",
+      minute: "2-digit",
+    });
+  const until = (ts: string) =>
+    formatInTz(ts, tz, { hour: "2-digit", minute: "2-digit" });
+
+  async function setStatus(b: Booking, status: "confirmed" | "cancelled") {
+    if (
+      status === "cancelled" &&
+      !window.confirm(
+        `¿Cancelar la reserva de ${b.guest_name || b.guest_email || "este cliente"}?`,
+      )
+    )
+      return;
+    setError(null);
+    const { error } = await sb.rpc("staff_set_room_booking", {
+      p_id: b.id,
+      p_status: status,
+    });
+    if (error) setError(error.message);
+    onChanged();
+  }
+
+  return (
+    <div className="flex flex-col gap-4">
+      {!adding && (
+        <button
+          type="button"
+          onClick={() => setAdding(true)}
+          className="h-11 w-fit rounded-xl bg-accent px-4 text-sm font-bold text-on-accent"
+        >
+          + Apuntar una reserva
+        </button>
+      )}
+      {adding && (
+        <AddBooking
+          sb={sb}
+          tz={tz}
+          currency={studio.currency}
+          rooms={rooms}
+          onDone={() => {
+            setAdding(false);
+            onChanged();
+          }}
+          onCancel={() => setAdding(false)}
+        />
+      )}
+      {error && <ErrorBox text={error} />}
+      {bookings.length === 0 ? (
+        <p className="rounded-2xl bg-white p-5 text-muted">
+          No hay reservas próximas.
+        </p>
+      ) : (
+        <div className="flex flex-col gap-2">
+          {bookings.map((b) => (
+            <div
+              key={b.id}
+              className="flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-white p-4"
+            >
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-2 font-bold">
+                  <span className="capitalize">
+                    {when(b.starts_at)} – {until(b.ends_at)}
+                  </span>
+                  <span className="text-sm font-semibold text-muted">
+                    · {b.room_name}
+                  </span>
+                  {b.status === "pending" && (
+                    <span className="rounded-md bg-[#fdf0e2] px-1.5 py-0.5 text-[11px] font-bold text-few-text">
+                      Por confirmar
+                    </span>
+                  )}
+                </div>
+                <div className="text-sm">
+                  {b.guest_name || b.guest_email || "—"}
+                  {b.guest_phone && (
+                    <span className="text-muted"> · {b.guest_phone}</span>
+                  )}
+                  {b.guest_email && b.guest_name && (
+                    <span className="text-muted"> · {b.guest_email}</span>
+                  )}
+                </div>
+                <div className="text-xs text-muted">
+                  {b.purpose ? `${b.purpose} · ` : ""}
+                  {formatPrice(b.price_cents, studio.currency)} · se paga en la
+                  escuela
+                </div>
+              </div>
+              <div className="flex gap-2">
+                {b.status === "pending" && (
+                  <button
+                    type="button"
+                    onClick={() => setStatus(b, "confirmed")}
+                    className="h-10 rounded-xl bg-ink px-4 text-sm font-bold text-white"
+                  >
+                    Confirmar
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setStatus(b, "cancelled")}
+                  className="h-10 rounded-xl border border-line px-4 text-sm font-bold"
+                >
+                  {b.status === "pending" ? "Rechazar" : "Cancelar"}
+                </button>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function AddBooking({
+  sb,
+  tz,
+  currency,
+  rooms,
+  onDone,
+  onCancel,
+}: {
+  sb: SupabaseClient;
+  tz: string;
+  currency: string;
+  rooms: Room[];
+  onDone: () => void;
+  onCancel: () => void;
+}) {
+  const [roomId, setRoomId] = useState(
+    rooms.find((r) => r.rentable)?.id ?? rooms[0]?.id ?? "",
+  );
+  const [date, setDate] = useState(localDate(tz, 1));
+  const [time, setTime] = useState("10:00");
+  const [minutes, setMinutes] = useState("60");
+  const [name, setName] = useState("");
+  const [phone, setPhone] = useState("");
+  const [email, setEmail] = useState("");
+  const [purpose, setPurpose] = useState("");
+  const [price, setPrice] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const room = rooms.find((r) => r.id === roomId);
+  const auto = room
+    ? Math.round((room.rent_price_cents * Number(minutes || 0)) / 60)
+    : 0;
+
+  async function save(e: React.FormEvent) {
+    e.preventDefault();
+    setError(null);
+    setBusy(true);
+    const { error } = await sb.rpc("admin_book_room", {
+      p_room: roomId,
+      p_start: localToIso(date, time, tz),
+      p_minutes: Number(minutes),
+      p_name: name,
+      p_phone: phone,
+      p_email: email,
+      p_purpose: purpose,
+      p_price_cents:
+        price === "" ? null : Math.round(Number(price.replace(",", ".")) * 100),
+    });
+    setBusy(false);
+    if (error) setError(error.message);
+    else onDone();
+  }
+
+  if (rooms.length === 0)
+    return <ErrorBox text="Primero añade tus salas en Clases → Salas." />;
+
+  return (
+    <form
+      onSubmit={save}
+      className="flex flex-col gap-3 rounded-2xl bg-white p-5"
+    >
+      <h2 className="text-base font-bold">Nueva reserva</h2>
+      <div className="flex flex-wrap gap-3">
+        <Field label="Sala">
+          <select
+            value={roomId}
+            onChange={(e) => setRoomId(e.target.value)}
+            className={`${inputCls} w-40`}
+          >
+            {rooms.map((r) => (
+              <option key={r.id} value={r.id}>
+                {r.name}
+              </option>
+            ))}
+          </select>
+        </Field>
+        <Field label="Día">
+          <input
+            type="date"
+            required
+            value={date}
+            onChange={(e) => setDate(e.target.value)}
+            className={`${inputCls} w-44`}
+          />
+        </Field>
+        <Field label="Hora">
+          <input
+            type="time"
+            required
+            step={900}
+            value={time}
+            onChange={(e) => setTime(e.target.value)}
+            className={`${inputCls} w-32`}
+          />
+        </Field>
+        <Field label="Duración (min)">
+          <input
+            type="number"
+            min={15}
+            max={1440}
+            step={15}
+            required
+            value={minutes}
+            onChange={(e) => setMinutes(e.target.value)}
+            className={`${inputCls} w-28`}
+          />
+        </Field>
+        <Field label={`Precio (${currency})`}>
+          <input
+            inputMode="decimal"
+            value={price}
+            placeholder={String(auto / 100)}
+            onChange={(e) => setPrice(e.target.value)}
+            className={`${inputCls} w-28`}
+          />
+        </Field>
+      </div>
+      <div className="flex flex-wrap gap-3">
+        <Field label="Nombre">
+          <input
+            required
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            className={`${inputCls} w-48`}
+          />
+        </Field>
+        <Field label="Teléfono">
+          <input
+            type="tel"
+            value={phone}
+            onChange={(e) => setPhone(e.target.value)}
+            className={`${inputCls} w-40`}
+          />
+        </Field>
+        <Field label="Email">
+          <input
+            type="email"
+            value={email}
+            onChange={(e) => setEmail(e.target.value)}
+            className={`${inputCls} w-56`}
+          />
+        </Field>
+        <Field label="Para qué">
+          <input
+            value={purpose}
+            onChange={(e) => setPurpose(e.target.value)}
+            className={`${inputCls} w-48`}
+          />
+        </Field>
+      </div>
+      {error && <ErrorBox text={error} />}
+      <div className="flex gap-2">
+        <button
+          type="submit"
+          disabled={busy}
+          className="h-11 rounded-xl bg-ink px-5 text-sm font-bold text-white disabled:opacity-40"
+        >
+          {busy ? "Guardando…" : "Guardar reserva"}
+        </button>
+        <button
+          type="button"
+          onClick={onCancel}
+          className="h-11 rounded-xl border border-line px-4 text-sm font-bold"
+        >
+          Cancelar
+        </button>
+      </div>
+    </form>
+  );
+}
+
+/* ── Qué salas se alquilan y a qué precio ── */
+function RoomsSetup({
+  sb,
+  studio,
+  rooms,
+  onChanged,
+}: {
+  sb: SupabaseClient;
+  studio: StudioLite;
+  rooms: Room[];
+  onChanged: () => void;
+}) {
+  if (rooms.length === 0)
+    return (
+      <p className="rounded-2xl bg-white p-5 text-muted">
+        Todavía no tienes salas. Añádelas en Clases → Salas y vuelve aquí.
+      </p>
+    );
+  return (
+    <div className="flex flex-col gap-3">
+      <p className="text-sm text-muted">
+        Marca las salas que alquilas. Las horas de tus clases en grupo se
+        bloquean solas: nadie puede reservar la sala mientras hay clase.
+      </p>
+      {rooms.map((r) => (
+        <RoomRow
+          key={r.id}
+          sb={sb}
+          studio={studio}
+          room={r}
+          onChanged={onChanged}
+        />
+      ))}
+    </div>
+  );
+}
+
+function RoomRow({
+  sb,
+  studio,
+  room,
+  onChanged,
+}: {
+  sb: SupabaseClient;
+  studio: StudioLite;
+  room: Room;
+  onChanged: () => void;
+}) {
+  const [rentable, setRentable] = useState(room.rentable);
+  const [price, setPrice] = useState(
+    room.rent_price_cents ? String(room.rent_price_cents / 100) : "",
+  );
+  const [capacity, setCapacity] = useState(
+    room.capacity ? String(room.capacity) : "",
+  );
+  const [description, setDescription] = useState(room.description ?? "");
+  const [msg, setMsg] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  async function save(e: React.FormEvent) {
+    e.preventDefault();
+    setError(null);
+    const { error } = await sb
+      .from("rooms")
+      .update({
+        rentable,
+        rent_price_cents: Math.round(
+          Number(price.replace(",", ".") || 0) * 100,
+        ),
+        capacity: capacity === "" ? null : Number(capacity),
+        description: description.trim() || null,
+      })
+      .eq("id", room.id);
+    if (error) setError(error.message);
+    else {
+      setMsg("Guardado ✓");
+      setTimeout(() => setMsg(null), 1500);
+      onChanged();
+    }
+  }
+
+  return (
+    <form
+      onSubmit={save}
+      className="flex flex-col gap-3 rounded-2xl bg-white p-5"
+    >
+      <label className="flex items-center gap-3 text-base font-bold">
+        <input
+          type="checkbox"
+          checked={rentable}
+          onChange={(e) => setRentable(e.target.checked)}
+          className="h-5 w-5 accent-[var(--color-ink)]"
+        />
+        {room.name}
+        <span className="text-sm font-semibold text-muted">
+          {rentable ? "se alquila" : "no se alquila"}
+        </span>
+      </label>
+      {rentable && (
+        <div className="flex flex-wrap items-end gap-3">
+          <Field label={`Precio por hora (${studio.currency})`}>
+            <input
+              required
+              inputMode="decimal"
+              value={price}
+              onChange={(e) => setPrice(e.target.value)}
+              className={`${inputCls} w-36`}
+            />
+          </Field>
+          <Field label="Personas (máx.)">
+            <input
+              type="number"
+              min={1}
+              value={capacity}
+              onChange={(e) => setCapacity(e.target.value)}
+              className={`${inputCls} w-28`}
+            />
+          </Field>
+          <Field label="Descripción corta">
+            <input
+              value={description}
+              placeholder="60 m², espejos, equipo de sonido"
+              onChange={(e) => setDescription(e.target.value)}
+              className={`${inputCls} w-72`}
+            />
+          </Field>
+        </div>
+      )}
+      <div className="flex items-center gap-3">
+        <button
+          type="submit"
+          className="h-11 w-fit rounded-xl bg-ink px-4 text-sm font-bold text-white"
+        >
+          {msg ?? "Guardar"}
+        </button>
+      </div>
+      {error && <ErrorBox text={error} />}
+    </form>
+  );
+}
+
+/* ── Horario, duración mínima, confirmación y normas ── */
+function RulesBox({
+  sb,
+  studio,
+  rules,
+  onChanged,
+}: {
+  sb: SupabaseClient;
+  studio: StudioLite;
+  rules: Rules;
+  onChanged: () => void;
+}) {
+  const [open, setOpen] = useState(hm(rules.rent_open));
+  const [close, setClose] = useState(hm(rules.rent_close));
+  const [min, setMin] = useState(String(rules.rent_min_minutes));
+  const [confirm, setConfirm] = useState(rules.rent_requires_confirmation);
+  const [text, setText] = useState(rules.rent_rules ?? "");
+  const [msg, setMsg] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  async function save(e: React.FormEvent) {
+    e.preventDefault();
+    setError(null);
+    const { error } = await sb
+      .from("studios")
+      .update({
+        rent_open: open,
+        rent_close: close,
+        rent_min_minutes: Number(min),
+        rent_requires_confirmation: confirm,
+        rent_rules: text.trim() || null,
+      })
+      .eq("id", studio.id);
+    if (error) setError(error.message);
+    else {
+      setMsg("Guardado ✓");
+      setTimeout(() => setMsg(null), 1500);
+      onChanged();
+    }
+  }
+
+  return (
+    <form
+      onSubmit={save}
+      className="flex max-w-3xl flex-col gap-4 rounded-2xl bg-white p-5"
+    >
+      <div className="flex flex-wrap items-end gap-3">
+        <Field label="Se puede reservar desde">
+          <input
+            type="time"
+            step={1800}
+            required
+            value={open}
+            onChange={(e) => setOpen(e.target.value)}
+            className={`${inputCls} w-32`}
+          />
+        </Field>
+        <Field label="hasta">
+          <input
+            type="time"
+            step={1800}
+            required
+            value={close}
+            onChange={(e) => setClose(e.target.value)}
+            className={`${inputCls} w-32`}
+          />
+        </Field>
+        <Field label="Mínimo">
+          <select
+            value={min}
+            onChange={(e) => setMin(e.target.value)}
+            className={`${inputCls} w-36`}
+          >
+            {[30, 60, 90, 120, 180].map((m) => (
+              <option key={m} value={m}>
+                {durationLabel(m)}
+              </option>
+            ))}
+          </select>
+        </Field>
+      </div>
+      <fieldset className="flex flex-col gap-2">
+        <legend className="mb-1 text-xs font-bold text-muted">
+          Cuando alguien reserva
+        </legend>
+        {[
+          [
+            true,
+            "La escuela confirma cada reserva",
+            "El cliente envía una solicitud; tú la confirmas o la rechazas y le llega un aviso.",
+          ],
+          [
+            false,
+            "Se reserva al momento",
+            "Si la hora está libre, queda reservada sin esperar.",
+          ],
+        ].map(([value, title, hint]) => (
+          <label
+            key={String(value)}
+            className="flex cursor-pointer items-start gap-3 rounded-xl border border-line p-3"
+          >
+            <input
+              type="radio"
+              name="rent-confirm"
+              checked={confirm === value}
+              onChange={() => setConfirm(value as boolean)}
+              className="mt-1"
+            />
+            <span>
+              <span className="block text-sm font-bold">{title as string}</span>
+              <span className="block text-xs text-muted">{hint as string}</span>
+            </span>
+          </label>
+        ))}
+      </fieldset>
+      <Field label="Normas de la sala (se ven en la página de alquiler)">
+        <textarea
+          value={text}
+          onChange={(e) => setText(e.target.value)}
+          rows={4}
+          placeholder="Calzado limpio. Deja la sala como la encontraste. Cancelaciones con 24 h de antelación."
+          className="rounded-xl border border-line bg-white p-3 text-sm font-normal text-ink outline-none focus:border-ink"
+        />
+      </Field>
+      <button
+        type="submit"
+        className="h-11 w-fit rounded-xl bg-ink px-5 text-sm font-bold text-white"
+      >
+        {msg ?? "Guardar"}
+      </button>
+      {error && <ErrorBox text={error} />}
+    </form>
+  );
+}
+
+/* ── Piezas comunes ── */
+const inputCls =
+  "h-11 w-full rounded-xl border border-line bg-white px-3 text-sm outline-none focus:border-ink";
+
+function Field({
+  label,
+  children,
+}: {
+  label: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <label className="flex flex-col gap-1 text-xs font-bold text-muted">
+      {label}
+      {children}
+    </label>
+  );
+}
+
+function ErrorBox({ text }: { text: string }) {
+  return (
+    <p className="rounded-xl bg-accent-soft px-3 py-2 text-sm font-semibold text-accent-text">
+      {text}
+    </p>
+  );
+}
