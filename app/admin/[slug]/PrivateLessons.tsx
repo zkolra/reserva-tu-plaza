@@ -432,7 +432,7 @@ function Bookings({
 
       {byDay.map(([day, list]) => (
         <div key={day} className="rounded-2xl bg-white p-4">
-          <h2 className="mb-2 text-base font-bold capitalize">
+          <h2 className="mb-2 text-base font-bold first-letter:uppercase">
             {formatDayLong(day)}
           </h2>
           <ul className="flex flex-col">

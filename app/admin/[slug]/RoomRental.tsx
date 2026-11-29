@@ -290,7 +290,7 @@ function Bookings({
             >
               <div className="min-w-0">
                 <div className="flex flex-wrap items-center gap-2 font-bold">
-                  <span className="capitalize">
+                  <span className="inline-block first-letter:uppercase">
                     {when(b.starts_at)} – {until(b.ends_at)}
                   </span>
                   <span className="text-sm font-semibold text-muted">

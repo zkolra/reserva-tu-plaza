@@ -316,7 +316,9 @@ export default function ClassSelector({
     : tier && nextTier && nextTier.plan.id !== tier.plan.id
       ? isFullPass(nextTier)
         ? `Con una clase más tienes el Full pass (todas las clases) por ${formatPrice(nextTier.plan.price_cents, studio.currency)} al mes`
-        : `Añade otra clase por solo ${formatPrice(nextTier.plan.price_cents - tier.plan.price_cents, studio.currency)} más al mes`
+        : nextTier.plan.price_cents === tier.plan.price_cents
+          ? "Puedes añadir otra clase sin pagar más"
+          : `Añade otra clase por solo ${formatPrice(nextTier.plan.price_cents - tier.plan.price_cents, studio.currency)} más al mes`
       : null;
 
   // Una tarjeta de clase (en una misma hora puede haber varias, p. ej. en salas distintas)

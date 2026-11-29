@@ -596,7 +596,7 @@ export default function RoomBooking({
               </div>
               <div className="text-sm">
                 <b>{done.room_name}</b>
-                <div className="capitalize text-muted">
+                <div className="text-muted first-letter:uppercase">
                   {when(done.starts_at)} – {until(done.ends_at)}
                 </div>
               </div>
@@ -618,7 +618,7 @@ export default function RoomBooking({
               ) : (
                 <div className="flex flex-col gap-1 rounded-xl bg-paper px-3 py-2.5 text-sm">
                   <b>{room.name}</b>
-                  <span className="capitalize">{formatDayLong(day)}</span>
+                  <span className="inline-block first-letter:uppercase">{formatDayLong(day)}</span>
                   <span className="text-muted">
                     {start
                       ? `${start} – ${fromMin(toMin(start) + minutes)} · `
@@ -760,7 +760,7 @@ export default function RoomBooking({
                 >
                   <div>
                     <b className="text-sm">{b.room_name}</b>
-                    <div className="capitalize">
+                    <div className="first-letter:uppercase">
                       {when(b.starts_at)} – {until(b.ends_at)}
                     </div>
                     <div className="text-muted">

@@ -353,7 +353,7 @@ export default function PrivateBooking({ data, cfg }: { data: PrivateData; cfg: 
               </div>
               <div className="text-sm">
                 <b>{done.option_name}</b>
-                <div className="capitalize text-muted">{when(done.starts_at)}</div>
+                <div className="text-muted first-letter:uppercase">{when(done.starts_at)}</div>
               </div>
               {done.meeting_url && (
                 <a href={done.meeting_url} target="_blank" className="text-sm font-bold underline">
@@ -383,7 +383,7 @@ export default function PrivateBooking({ data, cfg }: { data: PrivateData; cfg: 
                     {option.duration_min} min{style ? ` · ${style}` : ""}
                     {role !== "none" ? ` · ${role === "leader" ? "Leader" : "Follower"}` : ""}
                   </span>
-                  <span className="capitalize">{chosenSlot ? when(chosenSlot.starts_at) : day ? formatDayLong(day) : "Elige día y hora"}</span>
+                  <span className="inline-block first-letter:uppercase">{chosenSlot ? when(chosenSlot.starts_at) : day ? formatDayLong(day) : "Elige día y hora"}</span>
                 </div>
               )}
 
@@ -477,7 +477,7 @@ export default function PrivateBooking({ data, cfg }: { data: PrivateData; cfg: 
               {mine.map((b) => (
                 <div key={b.id} className="rounded-xl bg-paper px-3 py-2 text-xs">
                   <b className="text-sm">{b.option_name}</b>
-                  <div className="capitalize">{when(b.starts_at)}</div>
+                  <div className="first-letter:uppercase">{when(b.starts_at)}</div>
                   <div className="text-muted">
                     {b.status === "pending" ? "Pendiente de confirmar" : "Confirmada"}
                     {b.meeting_url && (

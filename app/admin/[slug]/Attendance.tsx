@@ -261,7 +261,7 @@ export default function Attendance({ sb, studio }: { sb: SupabaseClient; studio:
           )}
         </div>
       </div>
-      <p className="-mt-3 text-sm font-semibold capitalize text-muted">
+      <p className="-mt-3 text-sm font-semibold first-letter:uppercase text-muted">
         {date === today ? "Hoy, " : ""}
         {formatDayLong(date)}
       </p>
@@ -303,11 +303,11 @@ export default function Attendance({ sb, studio }: { sb: SupabaseClient; studio:
                   className="flex w-full flex-wrap items-center gap-x-3 gap-y-2 p-4 text-left hover:bg-paper sm:gap-x-6"
                 >
                   <span className={`w-14 text-lg font-bold ${cancelled ? "line-through" : ""}`}>{hhmm(s.start_time)}</span>
-                  <span className="min-w-0 flex-1">
+                  <span className="min-w-0 flex-1 break-words">
                     <span className={`block font-bold ${cancelled ? "line-through" : ""}`}>{s.name}</span>
                     <span className="block text-xs text-muted">{[s.level, s.teachers, s.rooms?.name].filter(Boolean).join(" · ")}</span>
                   </span>
-                  <span className="text-sm">
+                  <span className="order-last w-full pl-[4.25rem] text-sm sm:order-none sm:w-auto sm:pl-0">
                     <b>{enrolled.length}</b>
                     <span className="text-muted">/{cap} apuntados</span>
                     {extra > 0 && <span className="text-muted"> · {extra} sin abono</span>}
