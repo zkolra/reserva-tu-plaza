@@ -231,11 +231,6 @@ export default function TeacherView({
             {formatDayLong(date)}
           </p>
 
-          <InstallApp
-            label="Instala tu cabinet en el móvil"
-            hint="Abre la app en clase y toca a quien vino."
-          />
-
           {error && (
             <p className="rounded-xl bg-accent-soft px-3 py-2 text-sm font-semibold text-accent-text">
               {error}
@@ -403,7 +398,7 @@ export default function TeacherView({
   );
 }
 
-/** Mi cuenta del profesor: nombre y contraseña para entrar sin esperar el email. */
+/** Mi cuenta del profesor: contraseña para entrar sin esperar el email. */
 function TeacherAccount({
   sb,
   email,
@@ -411,34 +406,6 @@ function TeacherAccount({
   sb: SupabaseClient;
   email: string | null;
 }) {
-  const [name, setName] = useState("");
-  const [msg, setMsg] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  useEffect(() => {
-    sb.auth.getUser().then(async ({ data }) => {
-      if (!data.user) return;
-      const { data: p } = await sb
-        .from("profiles")
-        .select("full_name")
-        .eq("user_id", data.user.id)
-        .maybeSingle();
-      setName((p as { full_name: string | null } | null)?.full_name ?? "");
-    });
-  }, [sb]);
-  async function save(e: React.FormEvent) {
-    e.preventDefault();
-    setError(null);
-    const { data } = await sb.auth.getUser();
-    if (!data.user) return;
-    const { error } = await sb
-      .from("profiles")
-      .upsert({ user_id: data.user.id, full_name: name.trim() || null });
-    if (error) setError(error.message);
-    else {
-      setMsg("Guardado ✓");
-      setTimeout(() => setMsg(null), 1500);
-    }
-  }
   return (
     <main className="mx-auto flex w-full max-w-3xl flex-col gap-4 px-4 py-6">
       <h1 className="font-display text-2xl font-bold sm:text-3xl">Mi cuenta</h1>
@@ -448,31 +415,6 @@ function TeacherAccount({
         title="Entrar con contraseña"
         text="Crea una contraseña y entra con tu email y contraseña, sin esperar el enlace. Tu navegador o el móvil pueden guardarla."
       />
-      <form
-        onSubmit={save}
-        className="flex flex-col gap-3 rounded-2xl bg-white p-5"
-      >
-        <h2 className="text-base font-bold">Tu nombre</h2>
-        <div className="flex flex-wrap items-end gap-2">
-          <input
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            aria-label="Tu nombre"
-            className="h-11 w-64 rounded-xl border border-line bg-white px-3 text-sm outline-none focus:border-ink"
-          />
-          <button
-            type="submit"
-            className="h-11 rounded-xl bg-ink px-4 text-sm font-bold text-white"
-          >
-            {msg ?? "Guardar"}
-          </button>
-        </div>
-        {error && (
-          <p className="rounded-xl bg-accent-soft px-3 py-2 text-sm font-semibold text-accent-text">
-            {error}
-          </p>
-        )}
-      </form>
       <InstallApp
         label="Instala tu cabinet en el móvil"
         hint="Abre la app en clase y toca a quien vino."
