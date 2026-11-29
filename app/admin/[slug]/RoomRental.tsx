@@ -1094,6 +1094,10 @@ function HoursEditor({
       <span className="text-xs font-bold text-muted">
         Cuándo se alquila esta sala
       </span>
+      <span className="text-xs text-muted">
+        Los días en <b className="rounded bg-ink px-1 text-white">negro</b>{" "}
+        están elegidos; los grises, no.
+      </span>
       {value.length === 0 && (
         <p className="rounded-xl bg-paper px-3 py-2 text-sm">
           Todos los días con el horario general{general ? ` (${general})` : ""}.
@@ -1120,7 +1124,7 @@ function HoursEditor({
                         : [...h.d, k + 1].sort((a, b) => a - b),
                     })
                   }
-                  className={`h-10 w-9 rounded-lg text-sm font-bold ${on ? "bg-ink text-white" : "border border-line"}`}
+                  className={`h-10 w-9 rounded-lg text-sm font-bold ${on ? "bg-ink text-white shadow-sm" : "bg-[#ece7e1] text-[#b3aca4]"}`}
                 >
                   {d}
                 </button>
