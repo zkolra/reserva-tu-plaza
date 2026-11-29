@@ -58,17 +58,26 @@ export default function PushToggle({ sb, hint }: { sb: SupabaseClient; hint?: st
       );
       if (error) throw new Error(error.message);
       setState("on");
-      // aviso de prueba
-      const { data: s } = await sb.auth.getSession();
-      const r = await fetch("/api/push/test", { method: "POST", headers: { Authorization: `Bearer ${s.session?.access_token ?? ""}` } })
-        .then((x) => x.json() as Promise<{ sent: number; reason?: string }>)
-        .catch(() => ({ sent: 0, reason: "network" }));
-      setMsg(r.sent > 0 ? "Listo ✓ Te hemos enviado un aviso de prueba." : `Avisos activados, pero el aviso de prueba no salió (${r.reason ?? "error"}).`);
+      await sendTest(true);
     } catch (e) {
       setMsg(`No se pudieron activar los avisos: ${e instanceof Error ? e.message : "error"}`);
     } finally {
       setBusy(false);
     }
+  }
+
+  async function sendTest(first = false) {
+    const { data: s } = await sb.auth.getSession();
+    const r = await fetch("/api/push/test", { method: "POST", headers: { Authorization: `Bearer ${s.session?.access_token ?? ""}` } })
+      .then((x) => x.json() as Promise<{ sent: number; reason?: string }>)
+      .catch(() => ({ sent: 0, reason: "network" }));
+    setMsg(
+      r.sent > 0
+        ? first
+          ? "Listo ✓ Te hemos enviado un aviso de prueba."
+          : "Enviado ✓ Mira la parte de arriba de la pantalla."
+        : `El aviso de prueba no salió (${r.reason ?? "error"}).`,
+    );
   }
 
   async function disable() {
@@ -107,9 +116,19 @@ export default function PushToggle({ sb, hint }: { sb: SupabaseClient; hint?: st
           </button>
         )}
         {state === "on" && (
-          <button type="button" disabled={busy} onClick={disable} className="text-xs text-muted underline">
-            Desactivar
-          </button>
+          <span className="flex items-center gap-3">
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => sendTest()}
+              className="h-10 rounded-xl border border-line px-3 font-bold"
+            >
+              Probar aviso
+            </button>
+            <button type="button" disabled={busy} onClick={disable} className="text-xs text-muted underline">
+              Desactivar
+            </button>
+          </span>
         )}
       </div>
       {msg && <p className="font-semibold">{msg}</p>}
