@@ -47,10 +47,13 @@ export default function TeacherView({
   sb,
   studio,
   email,
+  previewTeacher,
 }: {
   sb: SupabaseClient;
   studio: StudioLite;
   email: string | null;
+  /** La escuela mira la pantalla de un profe («Ver como profe»): solo lectura */
+  previewTeacher?: string;
 }) {
   const tz = studio.timezone || "Europe/Madrid";
   const today = localDate(tz);
@@ -63,10 +66,11 @@ export default function TeacherView({
     const { data, error } = await sb.rpc("teacher_day", {
       p_studio: studio.id,
       p_date: date,
+      ...(previewTeacher ? { p_teacher: previewTeacher } : {}),
     });
     if (error) setError(error.message);
     setRows((data ?? []) as Row[]);
-  }, [sb, studio.id, date]);
+  }, [sb, studio.id, date, previewTeacher]);
 
   useEffect(() => {
     load();
@@ -81,8 +85,20 @@ export default function TeacherView({
     return [...map.values()];
   }, [rows]);
 
+  const [teacherName, setTeacherName] = useState<string | null>(null);
+  useEffect(() => {
+    if (!previewTeacher) return;
+    sb.from("teachers")
+      .select("name")
+      .eq("id", previewTeacher)
+      .maybeSingle()
+      .then(({ data }) =>
+        setTeacherName((data as { name: string } | null)?.name ?? null),
+      );
+  }, [sb, previewTeacher]);
+
   async function toggle(r: Row) {
-    if (!r.user_id) return;
+    if (!r.user_id || previewTeacher) return;
     const next = r.present === true ? null : true;
     setRows((list) =>
       (list ?? []).map((x) =>
@@ -116,7 +132,9 @@ export default function TeacherView({
             <StudioLogo name={studio.name} logoUrl={studio.logo_url} />
             <div>
               <div className="font-bold">{studio.name}</div>
-              <div className="text-xs text-white/70">Profesor · {email}</div>
+              <div className="text-xs text-white/70">
+                Profesor · {previewTeacher ? (teacherName ?? "") : email}
+              </div>
             </div>
           </div>
           <button
@@ -128,6 +146,19 @@ export default function TeacherView({
           </button>
         </div>
       </header>
+      {previewTeacher && (
+        <div className="bg-accent-soft">
+          <div className="mx-auto flex max-w-3xl flex-wrap items-center justify-between gap-2 px-4 py-2.5 text-sm">
+            <span>
+              <b>Vista de profesor{teacherName ? `: ${teacherName}` : ""}.</b>{" "}
+              Así ve su cabinet (aquí solo mirar).
+            </span>
+            <a href={`/admin/${studio.slug}`} className="font-bold underline">
+              Volver al panel
+            </a>
+          </div>
+        </div>
+      )}
 
       <main className="mx-auto flex w-full max-w-3xl flex-col gap-4 px-4 py-6">
         <h1 className="font-display text-2xl font-bold sm:text-3xl">

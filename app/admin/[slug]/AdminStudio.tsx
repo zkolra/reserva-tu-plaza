@@ -116,6 +116,11 @@ export default function AdminStudio({
   const [tab, setTab] = useState<Tab>("asistencia");
   const [mods, setMods] = useState<Record<string, boolean>>({});
   const [teacher, setTeacher] = useState(false);
+  // «Ver como profe»: ?profe=<id de profesor>
+  const [preview, setPreview] = useState<string | null>(null);
+  useEffect(() => {
+    setPreview(new URLSearchParams(window.location.search).get("profe"));
+  }, []);
 
   useEffect(() => {
     if (!sb || !userId) return;
@@ -174,6 +179,15 @@ export default function AdminStudio({
   if (allowed === null) return <p className="p-10 text-muted">Cargando…</p>;
   if (!allowed && teacher && studio)
     return <TeacherView sb={sb} studio={studio} email={email} />;
+  if (allowed && preview && studio)
+    return (
+      <TeacherView
+        sb={sb}
+        studio={studio}
+        email={email}
+        previewTeacher={preview}
+      />
+    );
   if (!allowed || !studio)
     return (
       <main className="mx-auto max-w-md px-6 py-20">
@@ -1447,14 +1461,12 @@ function TeachersBox({
       id = data.id as string;
     }
     if (email.trim()) {
-      const { error } = await sb
-        .from("teacher_access")
-        .upsert({
-          teacher_id: id,
-          studio_id: studio.id,
-          email: email.trim().toLowerCase(),
-          user_id: null,
-        });
+      const { error } = await sb.from("teacher_access").upsert({
+        teacher_id: id,
+        studio_id: studio.id,
+        email: email.trim().toLowerCase(),
+        user_id: null,
+      });
       if (error) {
         setBusy(false);
         return setError(error.message);
@@ -1504,6 +1516,12 @@ function TeachersBox({
                   {t.email && (t.linked ? " · ya ha entrado ✓" : " · invitado")}
                 </span>
               </span>
+              <a
+                href={`?profe=${t.id}`}
+                className="text-xs font-bold underline"
+              >
+                Ver como profe
+              </a>
               {t.email && (
                 <span className="flex gap-3">
                   <button

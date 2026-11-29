@@ -64,8 +64,10 @@ language sql stable security definer set search_path = public as $$
   select cardinality(my_teacher_ids(p_studio)) > 0;
 $$;
 
--- Lista del día de las clases del profesor (sin emails ni teléfonos)
-create or replace function teacher_day(p_studio uuid, p_date date)
+-- Lista del día de las clases del profesor (sin emails ni teléfonos).
+-- p_teacher: la escuela puede ver la pantalla de un profe («Ver como profe»).
+drop function if exists teacher_day(uuid, date);
+create or replace function teacher_day(p_studio uuid, p_date date, p_teacher uuid default null)
 returns table (
   series_id uuid, class_name text, level text, start_time time, room text, uses_roles boolean,
   cancelled boolean, user_id uuid, attendance_id uuid, person text, role dance_role, both_roles boolean,
@@ -76,6 +78,9 @@ language plpgsql stable security definer set search_path = public as $$
 declare
   v_mine uuid[] := my_teacher_ids(p_studio);
 begin
+  if p_teacher is not null and is_studio_staff(p_studio) then
+    v_mine := array[p_teacher];
+  end if;
   if cardinality(v_mine) = 0 then
     raise exception 'Sin permiso';
   end if;
@@ -160,10 +165,10 @@ $$;
 revoke execute on function claim_teacher() from public, anon;
 revoke execute on function my_teacher_ids(uuid) from public, anon;
 revoke execute on function is_studio_teacher(uuid) from public, anon;
-revoke execute on function teacher_day(uuid, date) from public, anon;
+revoke execute on function teacher_day(uuid, date, uuid) from public, anon;
 revoke execute on function teacher_set_attendance(uuid, date, uuid, boolean) from public, anon;
 grant execute on function claim_teacher() to authenticated;
 grant execute on function my_teacher_ids(uuid) to authenticated;
 grant execute on function is_studio_teacher(uuid) to authenticated;
-grant execute on function teacher_day(uuid, date) to authenticated;
+grant execute on function teacher_day(uuid, date, uuid) to authenticated;
 grant execute on function teacher_set_attendance(uuid, date, uuid, boolean) to authenticated;
