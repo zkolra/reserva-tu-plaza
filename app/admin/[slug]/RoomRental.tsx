@@ -19,6 +19,13 @@ type Room = {
   rentable: boolean;
   rent_price_cents: number;
   description: string | null;
+  // Migración 0029 (si falta, vacíos)
+  photos?: string[];
+  plan_url?: string | null;
+  size_m2?: number | null;
+  rent_open?: string | null;
+  rent_close?: string | null;
+  rent_days?: number[] | null;
 };
 type Rules = {
   rent_open: string;
@@ -90,7 +97,18 @@ export default function RoomRental({
             ? "Falta ejecutar la migración 0027 en Supabase."
             : firstError.message,
         );
-      setRooms((r.data ?? []) as Room[]);
+      const list = (r.data ?? []) as Room[];
+      // Fotos, plano, metros y horario de cada sala (migración 0029)
+      const extra = await sb
+        .from("rooms")
+        .select(
+          "id, photos, plan_url, size_m2, rent_open, rent_close, rent_days",
+        )
+        .eq("studio_id", studio.id);
+      if (!extra.error)
+        for (const x of (extra.data ?? []) as Room[])
+          Object.assign(list.find((y) => y.id === x.id) ?? {}, x);
+      setRooms(list);
       setRules((s.data as Rules) ?? null);
       setBookings((b.data ?? []) as Booking[]);
     } catch (e) {
@@ -164,7 +182,13 @@ export default function RoomRental({
         />
       )}
       {sub === "salas" && (
-        <RoomsSetup sb={sb} studio={studio} rooms={rooms} onChanged={load} />
+        <RoomsSetup
+          sb={sb}
+          studio={studio}
+          rooms={rooms}
+          rules={rules}
+          onChanged={load}
+        />
       )}
       {sub === "normas" && rules && (
         <RulesBox sb={sb} studio={studio} rules={rules} onChanged={load} />
@@ -486,11 +510,13 @@ function RoomsSetup({
   sb,
   studio,
   rooms,
+  rules,
   onChanged,
 }: {
   sb: SupabaseClient;
   studio: StudioLite;
   rooms: Room[];
+  rules: Rules | null;
   onChanged: () => void;
 }) {
   return (
@@ -507,6 +533,7 @@ function RoomsSetup({
           sb={sb}
           studio={studio}
           room={r}
+          rules={rules}
           onChanged={onChanged}
         />
       ))}
@@ -576,15 +603,19 @@ function AddRoom({
   );
 }
 
+const WEEKDAYS = ["L", "M", "X", "J", "V", "S", "D"];
+
 function RoomRow({
   sb,
   studio,
   room,
+  rules,
   onChanged,
 }: {
   sb: SupabaseClient;
   studio: StudioLite;
   room: Room;
+  rules: Rules | null;
   onChanged: () => void;
 }) {
   const [rentable, setRentable] = useState(room.rentable);
@@ -594,23 +625,44 @@ function RoomRow({
   const [capacity, setCapacity] = useState(
     room.capacity ? String(room.capacity) : "",
   );
+  const [size, setSize] = useState(room.size_m2 ? String(room.size_m2) : "");
   const [description, setDescription] = useState(room.description ?? "");
+  const [open, setOpen] = useState(room.rent_open ? hm(room.rent_open) : "");
+  const [close, setClose] = useState(
+    room.rent_close ? hm(room.rent_close) : "",
+  );
+  const [days, setDays] = useState<number[]>(
+    room.rent_days?.length ? room.rent_days : [1, 2, 3, 4, 5, 6, 7],
+  );
+  const [photos, setPhotos] = useState<string[]>(room.photos ?? []);
+  const [plan, setPlan] = useState<string | null>(room.plan_url ?? null);
+  const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const hasExtra = room.photos !== undefined;
 
   async function save(e: React.FormEvent) {
     e.preventDefault();
     setError(null);
+    const base = {
+      rentable,
+      rent_price_cents: Math.round(Number(price.replace(",", ".") || 0) * 100),
+      capacity: capacity === "" ? null : Number(capacity),
+      description: description.trim() || null,
+    };
     const { error } = await sb
       .from("rooms")
-      .update({
-        rentable,
-        rent_price_cents: Math.round(
-          Number(price.replace(",", ".") || 0) * 100,
-        ),
-        capacity: capacity === "" ? null : Number(capacity),
-        description: description.trim() || null,
-      })
+      .update(
+        hasExtra
+          ? {
+              ...base,
+              size_m2: size === "" ? null : Number(size.replace(",", ".")),
+              rent_open: open || null,
+              rent_close: close || null,
+              rent_days: days.length === 7 ? null : days,
+            }
+          : base,
+      )
       .eq("id", room.id);
     if (error) setError(error.message);
     else {
@@ -620,10 +672,108 @@ function RoomRow({
     }
   }
 
+  async function upload(file: File) {
+    if (
+      !["image/png", "image/jpeg", "image/webp", "application/pdf"].includes(
+        file.type,
+      )
+    )
+      throw new Error(
+        "Sube imágenes en JPG, PNG o WebP (el plano también puede ser PDF).",
+      );
+    if (file.size > 5 * 1024 * 1024)
+      throw new Error("Cada archivo puede pesar hasta 5 MB.");
+    const ext =
+      file.type === "application/pdf"
+        ? "pdf"
+        : file.type.split("/")[1].replace("jpeg", "jpg");
+    const path = `${studio.id}/${room.id}/${Date.now()}-${Math.random().toString(36).slice(2, 7)}.${ext}`;
+    const up = await sb.storage
+      .from("rooms")
+      .upload(path, file, { contentType: file.type });
+    if (up.error) throw new Error(up.error.message);
+    return sb.storage.from("rooms").getPublicUrl(path).data.publicUrl;
+  }
+
+  function removeStored(url: string) {
+    const marker = "/object/public/rooms/";
+    if (url.includes(marker))
+      sb.storage.from("rooms").remove([url.split(marker)[1]]);
+  }
+
+  async function addPhotos(e: React.ChangeEvent<HTMLInputElement>) {
+    const files = Array.from(e.target.files ?? []);
+    e.target.value = "";
+    if (!files.length) return;
+    setError(null);
+    setBusy(true);
+    try {
+      const urls: string[] = [];
+      for (const f of files) {
+        if (f.type === "application/pdf")
+          throw new Error("Las fotos tienen que ser imágenes.");
+        urls.push(await upload(f));
+      }
+      const next = [...photos, ...urls].slice(0, 12);
+      const { error } = await sb
+        .from("rooms")
+        .update({ photos: next })
+        .eq("id", room.id);
+      if (error) throw new Error(error.message);
+      setPhotos(next);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+    setBusy(false);
+  }
+
+  async function removePhoto(url: string) {
+    const next = photos.filter((p) => p !== url);
+    const { error } = await sb
+      .from("rooms")
+      .update({ photos: next })
+      .eq("id", room.id);
+    if (error) return setError(error.message);
+    setPhotos(next);
+    removeStored(url);
+  }
+
+  async function setPlanFile(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    setError(null);
+    setBusy(true);
+    try {
+      const url = await upload(file);
+      const { error } = await sb
+        .from("rooms")
+        .update({ plan_url: url })
+        .eq("id", room.id);
+      if (error) throw new Error(error.message);
+      if (plan) removeStored(plan);
+      setPlan(url);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+    setBusy(false);
+  }
+
+  async function removePlan() {
+    if (!plan) return;
+    const { error } = await sb
+      .from("rooms")
+      .update({ plan_url: null })
+      .eq("id", room.id);
+    if (error) return setError(error.message);
+    removeStored(plan);
+    setPlan(null);
+  }
+
   return (
     <form
       onSubmit={save}
-      className="flex flex-col gap-3 rounded-2xl bg-white p-5"
+      className="flex flex-col gap-4 rounded-2xl bg-white p-5"
     >
       <label className="flex items-center gap-3 text-base font-bold">
         <input
@@ -638,43 +788,195 @@ function RoomRow({
         </span>
       </label>
       {rentable && (
-        <div className="flex flex-wrap items-end gap-3">
-          <Field label={`Precio por hora (${studio.currency})`}>
-            <input
-              required
-              inputMode="decimal"
-              value={price}
-              onChange={(e) => setPrice(e.target.value)}
-              className={`${inputCls} w-36`}
-            />
-          </Field>
-          <Field label="Personas (máx.)">
-            <input
-              type="number"
-              min={1}
-              value={capacity}
-              onChange={(e) => setCapacity(e.target.value)}
-              className={`${inputCls} w-28`}
-            />
-          </Field>
-          <Field label="Descripción corta">
-            <input
-              value={description}
-              placeholder="60 m², espejos, equipo de sonido"
-              onChange={(e) => setDescription(e.target.value)}
-              className={`${inputCls} w-72`}
-            />
-          </Field>
-        </div>
+        <>
+          <div className="flex flex-wrap items-end gap-3">
+            <Field label={`Precio por hora (${studio.currency})`}>
+              <input
+                required
+                inputMode="decimal"
+                value={price}
+                onChange={(e) => setPrice(e.target.value)}
+                className={`${inputCls} w-36`}
+              />
+            </Field>
+            {hasExtra && (
+              <Field label="Tamaño (m²)">
+                <input
+                  inputMode="decimal"
+                  value={size}
+                  onChange={(e) => setSize(e.target.value)}
+                  className={`${inputCls} w-28`}
+                />
+              </Field>
+            )}
+            <Field label="Personas (máx.)">
+              <input
+                type="number"
+                min={1}
+                value={capacity}
+                onChange={(e) => setCapacity(e.target.value)}
+                className={`${inputCls} w-28`}
+              />
+            </Field>
+            <Field label="Descripción corta">
+              <input
+                value={description}
+                placeholder="Espejos, suelo de madera, equipo de sonido"
+                onChange={(e) => setDescription(e.target.value)}
+                className={`${inputCls} w-72`}
+              />
+            </Field>
+          </div>
+
+          {hasExtra ? (
+            <>
+              <div className="flex flex-col gap-2">
+                <span className="text-xs font-bold text-muted">
+                  Cuándo se puede alquilar esta sala
+                </span>
+                <div className="flex flex-wrap items-center gap-2">
+                  <input
+                    type="time"
+                    step={1800}
+                    value={open}
+                    onChange={(e) => setOpen(e.target.value)}
+                    aria-label="Desde"
+                    className={`${inputCls} w-32`}
+                  />
+                  <span className="text-sm">a</span>
+                  <input
+                    type="time"
+                    step={1800}
+                    value={close}
+                    onChange={(e) => setClose(e.target.value)}
+                    aria-label="Hasta"
+                    className={`${inputCls} w-32`}
+                  />
+                  <div className="flex gap-1" role="group" aria-label="Días">
+                    {WEEKDAYS.map((d, i) => {
+                      const on = days.includes(i + 1);
+                      return (
+                        <button
+                          key={d}
+                          type="button"
+                          aria-pressed={on}
+                          onClick={() =>
+                            setDays(
+                              on
+                                ? days.filter((x) => x !== i + 1)
+                                : [...days, i + 1].sort((a, b) => a - b),
+                            )
+                          }
+                          className={`h-11 w-10 rounded-xl text-sm font-bold ${on ? "bg-ink text-white" : "border border-line"}`}
+                        >
+                          {d}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+                <span className="text-xs text-muted">
+                  {open || close
+                    ? "Las horas de tus clases en esta sala se bloquean solas."
+                    : `Vacío = horario general (${rules ? `${hm(rules.rent_open)}–${hm(rules.rent_close)}` : "Horario y normas"}). Las horas de tus clases se bloquean solas.`}
+                </span>
+              </div>
+
+              <div className="flex flex-col gap-2">
+                <span className="text-xs font-bold text-muted">
+                  Fotos (hasta 12)
+                </span>
+                <div className="flex flex-wrap gap-2">
+                  {photos.map((url) => (
+                    <div key={url} className="relative">
+                      {/* eslint-disable-next-line @next/next/no-img-element -- fotos de Supabase Storage */}
+                      <img
+                        src={url}
+                        alt=""
+                        className="h-24 w-32 rounded-xl object-cover"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => removePhoto(url)}
+                        aria-label="Quitar foto"
+                        className="absolute right-1 top-1 flex h-7 w-7 items-center justify-center rounded-full bg-ink/80 text-xs text-white"
+                      >
+                        ✕
+                      </button>
+                    </div>
+                  ))}
+                  <label className="flex h-24 w-32 cursor-pointer flex-col items-center justify-center rounded-xl border border-dashed border-line text-xs font-bold text-muted hover:border-ink">
+                    {busy ? "Subiendo…" : "+ Añadir fotos"}
+                    <input
+                      type="file"
+                      accept="image/png,image/jpeg,image/webp"
+                      multiple
+                      onChange={addPhotos}
+                      disabled={busy}
+                      className="sr-only"
+                    />
+                  </label>
+                </div>
+              </div>
+
+              <div className="flex flex-col gap-2">
+                <span className="text-xs font-bold text-muted">
+                  Plano de la sala (imagen o PDF)
+                </span>
+                <div className="flex flex-wrap items-center gap-3">
+                  {plan &&
+                    (plan.endsWith(".pdf") ? (
+                      <a
+                        href={plan}
+                        target="_blank"
+                        className="text-sm font-bold underline"
+                      >
+                        Ver plano (PDF)
+                      </a>
+                    ) : (
+                      // eslint-disable-next-line @next/next/no-img-element -- plano de Supabase Storage
+                      <img
+                        src={plan}
+                        alt="Plano"
+                        className="h-24 rounded-xl border border-line object-contain"
+                      />
+                    ))}
+                  <label className="inline-flex h-11 cursor-pointer items-center rounded-xl border border-line px-4 text-sm font-bold">
+                    {plan ? "Cambiar plano" : "Subir plano"}
+                    <input
+                      type="file"
+                      accept="image/png,image/jpeg,image/webp,application/pdf"
+                      onChange={setPlanFile}
+                      disabled={busy}
+                      className="sr-only"
+                    />
+                  </label>
+                  {plan && (
+                    <button
+                      type="button"
+                      onClick={removePlan}
+                      className="text-sm text-muted underline"
+                    >
+                      Quitar plano
+                    </button>
+                  )}
+                </div>
+              </div>
+            </>
+          ) : (
+            <p className="text-xs text-muted">
+              Para fotos, plano y horario propio de cada sala, ejecuta la
+              migración 0029.
+            </p>
+          )}
+        </>
       )}
-      <div className="flex items-center gap-3">
-        <button
-          type="submit"
-          className="h-11 w-fit rounded-xl bg-ink px-4 text-sm font-bold text-white"
-        >
-          {msg ?? "Guardar"}
-        </button>
-      </div>
+      <button
+        type="submit"
+        className="h-11 w-fit rounded-xl bg-ink px-4 text-sm font-bold text-white"
+      >
+        {msg ?? "Guardar"}
+      </button>
       {error && <ErrorBox text={error} />}
     </form>
   );
@@ -727,7 +1029,11 @@ function RulesBox({
       className="flex max-w-3xl flex-col gap-4 rounded-2xl bg-white p-5"
     >
       <div className="flex flex-wrap items-end gap-3">
-        <Field label="Se puede reservar desde">
+        <p className="w-full text-xs text-muted">
+          Vale para las salas sin horario propio (lo pones en «Salas y
+          precios»).
+        </p>
+        <Field label="Horario general: desde">
           <input
             type="time"
             step={1800}

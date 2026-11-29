@@ -51,8 +51,6 @@ export default function RoomBooking({
   const tz = studio.timezone;
   const { sb, email, userId } = useSession(cfg);
   const storeKey = `rtp:${studio.slug}:sala`;
-  const open = toMin(studio.rent_open);
-  const close = toMin(studio.rent_close);
   const minMin = studio.rent_min_minutes;
 
   const [roomId, setRoomId] = useState<string | null>(
@@ -75,6 +73,15 @@ export default function RoomBooking({
   const [mine, setMine] = useState<MyBooking[]>([]);
 
   const room = rooms.find((r) => r.id === roomId) ?? null;
+  const [zoom, setZoom] = useState<string | null>(null);
+  // Horario y días de cada sala (si no tiene, el general de la escuela)
+  const open = toMin(room?.rent_open ?? studio.rent_open);
+  const close = toMin(room?.rent_close ?? studio.rent_close);
+  const dayOk = (d: string) => {
+    if (!room?.rent_days?.length) return true;
+    const dow = new Date(`${d}T12:00:00Z`).getUTCDay() || 7;
+    return room.rent_days.includes(dow);
+  };
 
   // Recuperar la elección después de volver del enlace del email
   useEffect(() => {
@@ -92,6 +99,21 @@ export default function RoomBooking({
       setPurpose(p.purpose);
     } catch {}
   }, [storeKey, rooms]);
+
+  // Si la sala no se alquila el día elegido, saltar al primer día que sí
+  useEffect(() => {
+    if (!room?.rent_days?.length) return;
+    const ok = (d: string) =>
+      room.rent_days!.includes(new Date(`${d}T12:00:00Z`).getUTCDay() || 7);
+    if (ok(day)) return;
+    for (let i = 0; i < DAYS_AHEAD; i++) {
+      const d = localDate(tz, i);
+      if (ok(d)) {
+        setDay(d);
+        return;
+      }
+    }
+  }, [room, day, tz]);
 
   const loadBusy = useCallback(async () => {
     if (!sb || !roomId) return;
@@ -162,6 +184,7 @@ export default function RoomBooking({
 
   const starts = useMemo(() => {
     if (busy === null) return null;
+    if (!dayOk(day)) return [];
     const soon = Date.now() + 60 * 60 * 1000;
     const list: string[] = [];
     for (let t = open; t + minutes <= close; t += STEP) {
@@ -170,7 +193,8 @@ export default function RoomBooking({
       list.push(fromMin(t));
     }
     return list;
-  }, [busy, taken, open, close, minutes, day, tz]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- dayOk depende de room y day
+  }, [busy, taken, open, close, minutes, day, tz, room]);
 
   const dayList = useMemo(
     () => Array.from({ length: DAYS_AHEAD }, (_, i) => localDate(tz, i)),
@@ -285,8 +309,7 @@ export default function RoomBooking({
       </h1>
       <p className="mt-2 max-w-2xl text-base leading-relaxed text-muted">
         Para ensayar, grabar o dar tu propia clase. Elige sala, día y horas:
-        solo ves lo que está libre. De {hm(studio.rent_open)} a{" "}
-        {hm(studio.rent_close)}.
+        solo ves lo que está libre.
       </p>
 
       <div className="mt-6 flex flex-wrap items-start gap-6">
@@ -308,30 +331,126 @@ export default function RoomBooking({
                       setStart(null);
                       setStep("choose");
                     }}
-                    className={`flex flex-col gap-1 rounded-2xl p-4 text-left ${on ? "border-2 border-ink bg-ink text-white" : "border border-line bg-white hover:border-ink"}`}
+                    className={`flex flex-col gap-1 overflow-hidden rounded-2xl text-left ${on ? "border-2 border-ink bg-ink text-white" : "border border-line bg-white hover:border-ink"}`}
                   >
-                    <span className="font-bold">{r.name}</span>
-                    {(r.description || r.capacity) && (
+                    {r.photos[0] && (
+                      // eslint-disable-next-line @next/next/no-img-element -- fotos de Supabase Storage
+                      <img
+                        src={r.photos[0]}
+                        alt=""
+                        className="h-36 w-full object-cover"
+                      />
+                    )}
+                    <span className="flex flex-col gap-1 p-4 pt-3">
+                      <span className="font-bold">{r.name}</span>
                       <span
                         className={`text-xs ${on ? "text-white/75" : "text-muted"}`}
                       >
                         {[
-                          r.description,
+                          r.size_m2
+                            ? `${String(r.size_m2).replace(".", ",")} m²`
+                            : null,
                           r.capacity ? `hasta ${r.capacity} personas` : null,
+                          `${hm(r.rent_open ?? studio.rent_open)}–${hm(r.rent_close ?? studio.rent_close)}`,
                         ]
                           .filter(Boolean)
                           .join(" · ")}
                       </span>
-                    )}
-                    <span className="mt-1 font-display text-xl font-bold">
-                      {formatPrice(r.rent_price_cents, studio.currency)}
-                      <span className="text-sm font-semibold"> / hora</span>
+                      {r.description && (
+                        <span
+                          className={`text-xs ${on ? "text-white/75" : "text-muted"}`}
+                        >
+                          {r.description}
+                        </span>
+                      )}
+                      <span className="mt-1 font-display text-xl font-bold">
+                        {formatPrice(r.rent_price_cents, studio.currency)}
+                        <span className="text-sm font-semibold"> / hora</span>
+                      </span>
                     </span>
                   </button>
                 );
               })}
             </div>
           </section>
+
+          {room && (room.photos.length > 0 || room.plan_url) && (
+            <section
+              aria-label={`Fotos de ${room.name}`}
+              className="flex flex-col gap-2"
+            >
+              <div className="flex gap-2 overflow-x-auto pb-1">
+                {room.photos.map((url, i) => (
+                  <button
+                    key={url}
+                    type="button"
+                    onClick={() => setZoom(url)}
+                    className="shrink-0"
+                    aria-label={`Ver foto ${i + 1}`}
+                  >
+                    {/* eslint-disable-next-line @next/next/no-img-element -- fotos de Supabase Storage */}
+                    <img
+                      src={url}
+                      alt=""
+                      className="h-28 w-40 rounded-xl object-cover sm:h-36 sm:w-52"
+                    />
+                  </button>
+                ))}
+                {room.plan_url &&
+                  (room.plan_url.endsWith(".pdf") ? (
+                    <a
+                      href={room.plan_url}
+                      target="_blank"
+                      className="flex h-28 w-40 shrink-0 items-center justify-center rounded-xl border border-line bg-white text-sm font-bold sm:h-36 sm:w-52"
+                    >
+                      Ver plano (PDF)
+                    </a>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setZoom(room.plan_url)}
+                      className="relative shrink-0"
+                      aria-label="Ver plano"
+                    >
+                      {/* eslint-disable-next-line @next/next/no-img-element -- plano de Supabase Storage */}
+                      <img
+                        src={room.plan_url}
+                        alt=""
+                        className="h-28 w-40 rounded-xl border border-line bg-white object-contain sm:h-36 sm:w-52"
+                      />
+                      <span className="absolute bottom-1.5 left-1.5 rounded-md bg-ink/80 px-1.5 py-0.5 text-[11px] font-bold text-white">
+                        Plano
+                      </span>
+                    </button>
+                  ))}
+              </div>
+            </section>
+          )}
+
+          {zoom && (
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-label="Imagen ampliada"
+              onClick={() => setZoom(null)}
+              className="fixed inset-0 z-50 flex items-center justify-center bg-ink/85 p-4"
+            >
+              {/* eslint-disable-next-line @next/next/no-img-element -- fotos de Supabase Storage */}
+              <img
+                src={zoom}
+                alt=""
+                className="max-h-full max-w-full rounded-xl bg-white object-contain"
+              />
+              <button
+                type="button"
+                onClick={() => setZoom(null)}
+                className="absolute right-4 top-4 flex h-11 w-11 items-center justify-center rounded-full bg-white text-lg font-bold"
+                aria-label="Cerrar"
+              >
+                ✕
+              </button>
+            </div>
+          )}
 
           {room && (
             <section aria-labelledby="h-dia" className="flex flex-col gap-3">
@@ -349,10 +468,12 @@ export default function RoomBooking({
                     "es-ES",
                     { weekday: "short", timeZone: "UTC" },
                   );
+                  const ok = dayOk(d);
                   return (
                     <button
                       key={d}
                       type="button"
+                      disabled={!ok}
                       aria-pressed={day === d}
                       aria-label={formatDayLong(d)}
                       onClick={() => {
@@ -360,7 +481,7 @@ export default function RoomBooking({
                         setStart(null);
                         setStep("choose");
                       }}
-                      className={`flex h-16 w-14 shrink-0 flex-col items-center justify-center rounded-xl text-xs font-semibold ${day === d ? "bg-ink text-white" : "bg-white"}`}
+                      className={`flex h-16 w-14 shrink-0 flex-col items-center justify-center rounded-xl text-xs font-semibold ${day === d ? "bg-ink text-white" : ok ? "bg-white" : "text-muted opacity-40"}`}
                     >
                       <span className="capitalize">{wd}</span>
                       <span className="text-base font-bold">{dd}</span>
@@ -400,8 +521,9 @@ export default function RoomBooking({
                 <p className="text-sm text-muted">Buscando horas libres…</p>
               ) : starts.length === 0 ? (
                 <p className="rounded-2xl bg-white p-4 text-sm text-muted">
-                  Ese día no queda un hueco de {durationLabel(minutes)}. Prueba
-                  otro día o menos tiempo.
+                  {dayOk(day)
+                    ? `Ese día no queda un hueco de ${durationLabel(minutes)}. Prueba otro día o menos tiempo.`
+                    : "Esta sala no se alquila ese día. Elige otro."}
                 </p>
               ) : (
                 <div

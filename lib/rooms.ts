@@ -6,6 +6,13 @@ export type RentRoom = {
   capacity: number | null;
   description: string | null;
   rent_price_cents: number;
+  // Migración 0029 (si falta: sin fotos y con el horario general)
+  photos: string[];
+  plan_url: string | null;
+  size_m2: number | null;
+  rent_open: string | null;
+  rent_close: string | null;
+  rent_days: number[] | null;
 };
 export type RentStudio = {
   id: string;
@@ -55,13 +62,30 @@ export async function loadRooms(slug: string): Promise<RentData | null> {
       .order("sort")
       .order("name"),
   ]);
+  const rooms = ((r.data ?? []) as RentRoom[]).map((x) => ({
+    ...x,
+    photos: [] as string[],
+    plan_url: null,
+    size_m2: null,
+    rent_open: null,
+    rent_close: null,
+    rent_days: null,
+  })) as RentRoom[];
+  const extra = await sb
+    .from("rooms")
+    .select("id, photos, plan_url, size_m2, rent_open, rent_close, rent_days")
+    .eq("studio_id", studio.id)
+    .eq("rentable", true);
+  if (!extra.error)
+    for (const x of extra.data ?? [])
+      Object.assign(rooms.find((y) => y.id === x.id) ?? {}, x);
   return {
     studio: {
       ...studio,
       timezone: studio.timezone || "Europe/Madrid",
     } as RentStudio,
     enabled: !!m.data?.enabled,
-    rooms: (r.data ?? []) as RentRoom[],
+    rooms,
   };
 }
 
