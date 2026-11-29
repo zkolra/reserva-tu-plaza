@@ -144,6 +144,15 @@ export default function RoomRental({
         ))}
       </div>
       {error && <ErrorBox text={error} />}
+      {sub !== "salas" && !rooms.some((r) => r.rentable) && (
+        <button
+          type="button"
+          onClick={() => setSub("salas")}
+          className="rounded-2xl bg-accent-soft p-4 text-left text-sm font-semibold text-accent-text"
+        >
+          Primero elige en «Salas y precios» qué salas alquilas y a qué precio →
+        </button>
+      )}
       {sub === "reservas" && (
         <Bookings
           sb={sb}
@@ -484,17 +493,13 @@ function RoomsSetup({
   rooms: Room[];
   onChanged: () => void;
 }) {
-  if (rooms.length === 0)
-    return (
-      <p className="rounded-2xl bg-white p-5 text-muted">
-        Todavía no tienes salas. Añádelas en Clases → Salas y vuelve aquí.
-      </p>
-    );
   return (
     <div className="flex flex-col gap-3">
       <p className="text-sm text-muted">
-        Marca las salas que alquilas. Las horas de tus clases en grupo se
-        bloquean solas: nadie puede reservar la sala mientras hay clase.
+        Son las salas de tu escuela, las mismas que eliges para cada clase en
+        «Clases». Marca las que alquilas y pon su precio. Las horas de tus
+        clases en grupo se bloquean solas: nadie puede reservar la sala mientras
+        hay clase.
       </p>
       {rooms.map((r) => (
         <RoomRow
@@ -505,7 +510,69 @@ function RoomsSetup({
           onChanged={onChanged}
         />
       ))}
+      <AddRoom
+        sb={sb}
+        studio={studio}
+        count={rooms.length}
+        onChanged={onChanged}
+      />
     </div>
+  );
+}
+
+function AddRoom({
+  sb,
+  studio,
+  count,
+  onChanged,
+}: {
+  sb: SupabaseClient;
+  studio: StudioLite;
+  count: number;
+  onChanged: () => void;
+}) {
+  const [name, setName] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  async function add(e: React.FormEvent) {
+    e.preventDefault();
+    setError(null);
+    const { error } = await sb.from("rooms").insert({
+      studio_id: studio.id,
+      name: name.trim() || `Sala ${count + 1}`,
+      rentable: true,
+    });
+    if (error) setError(error.message);
+    else {
+      setName("");
+      onChanged();
+    }
+  }
+  return (
+    <form
+      onSubmit={add}
+      className="flex flex-col gap-2 rounded-2xl border border-dashed border-line p-4"
+    >
+      <div className="flex flex-wrap items-end gap-3">
+        <Field label={count ? "Añadir otra sala" : "Añade tu primera sala"}>
+          <input
+            value={name}
+            placeholder={`Sala ${count + 1}`}
+            onChange={(e) => setName(e.target.value)}
+            className={`${inputCls} w-56`}
+          />
+        </Field>
+        <button
+          type="submit"
+          className="h-11 rounded-xl bg-accent px-4 text-sm font-bold text-on-accent"
+        >
+          + Añadir sala
+        </button>
+      </div>
+      <p className="text-xs text-muted">
+        Para cambiar el nombre o borrar una sala, ve a Clases → Salas.
+      </p>
+      {error && <ErrorBox text={error} />}
+    </form>
   );
 }
 
