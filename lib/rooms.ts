@@ -166,3 +166,30 @@ export function hoursSummary(
     })
     .join(" · ");
 }
+
+/** Avisa por email / push de un cambio en una reserva de sala (no bloquea si falla). */
+export async function notifyRoom(
+  sb: {
+    auth: {
+      getSession: () => Promise<{
+        data: { session: { access_token: string } | null };
+      }>;
+    };
+  },
+  booking: string,
+  event:
+    "requested" | "client_cancelled" | "school_confirmed" | "school_cancelled",
+  wasPending = false,
+) {
+  try {
+    const { data } = await sb.auth.getSession();
+    await fetch("/api/emails/room", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${data.session?.access_token ?? ""}`,
+      },
+      body: JSON.stringify({ booking, event, wasPending }),
+    });
+  } catch {}
+}

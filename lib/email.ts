@@ -3,10 +3,22 @@
 
 export const EMAIL_FROM_ADDRESS = "reservas@mail.dev22.es";
 
-const DAYS = ["lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo"];
+const DAYS = [
+  "lunes",
+  "martes",
+  "miércoles",
+  "jueves",
+  "viernes",
+  "sábado",
+  "domingo",
+];
 
 const esc = (s: string) =>
-  s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+  s
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
 
 export type EmailStudio = {
   name: string;
@@ -50,11 +62,20 @@ export function welcomeEmail(studio: EmailStudio, d: WelcomeData) {
   const hello = d.name ? `Hola, ${esc(d.name.split(" ")[0])}:` : "¡Hola!";
   const list = d.classes
     .slice()
-    .sort((a, b) => a.weekday - b.weekday || a.start_time.localeCompare(b.start_time))
-    .map((c) => `<li>${esc(c.name)} — ${DAYS[c.weekday - 1]} a las ${c.start_time.slice(0, 5)}</li>`)
+    .sort(
+      (a, b) =>
+        a.weekday - b.weekday || a.start_time.localeCompare(b.start_time),
+    )
+    .map(
+      (c) =>
+        `<li>${esc(c.name)} — ${DAYS[c.weekday - 1]} a las ${c.start_time.slice(0, 5)}</li>`,
+    )
     .join("");
   const until = d.endsOn
-    ? new Date(d.endsOn + "T12:00:00").toLocaleDateString("es-ES", { day: "numeric", month: "long" })
+    ? new Date(d.endsOn + "T12:00:00").toLocaleDateString("es-ES", {
+        day: "numeric",
+        month: "long",
+      })
     : null;
   const body = `<p style="margin:0 0 12px">${hello}</p>
 <p style="margin:0 0 12px"><b>${esc(studio.name)}</b> te ha apuntado a sus clases. ¡Ya tienes tu plaza!</p>
@@ -71,20 +92,36 @@ ${button(studio, d.accountUrl, "Entrar en Mi cuenta")}`;
 /** La escuela ha cancelado una clase concreta. */
 export function cancelledEmail(
   studio: EmailStudio,
-  d: { className: string; dateLabel: string; time: string; reason: string | null; scheduleUrl: string },
+  d: {
+    className: string;
+    dateLabel: string;
+    time: string;
+    reason: string | null;
+    scheduleUrl: string;
+  },
 ) {
   const body = `<p style="margin:0 0 12px">¡Hola!</p>
 <p style="margin:0 0 12px">La clase de <b>${esc(d.className)}</b> del <b>${esc(d.dateLabel)} a las ${esc(d.time)}</b> queda <b>cancelada</b>.</p>
 ${d.reason ? `<p style="margin:0 0 12px">Motivo: ${esc(d.reason)}</p>` : ""}
 <p style="margin:0">El resto de tus clases siguen como siempre. Sentimos las molestias.</p>
 ${button(studio, d.scheduleUrl, "Ver mis clases")}`;
-  return { subject: `Clase cancelada: ${d.className}, ${d.dateLabel}`, html: layout(studio, body) };
+  return {
+    subject: `Clase cancelada: ${d.className}, ${d.dateLabel}`,
+    html: layout(studio, body),
+  };
 }
 
 /** Recordatorio: el abono termina pronto. */
 export function renewalReminderEmail(
   studio: EmailStudio,
-  d: { name: string | null; endsLabel: string; nextMonth: string; price: string | null; classes: string | null; accountUrl: string },
+  d: {
+    name: string | null;
+    endsLabel: string;
+    nextMonth: string;
+    price: string | null;
+    classes: string | null;
+    accountUrl: string;
+  },
 ) {
   const hello = d.name ? `Hola, ${esc(d.name.split(" ")[0])}:` : "¡Hola!";
   const body = `<p style="margin:0 0 12px">${hello}</p>
@@ -92,7 +129,10 @@ export function renewalReminderEmail(
 ${d.classes ? `<p style="margin:0 0 12px">Tus clases: ${esc(d.classes)}.</p>` : ""}
 <p style="margin:0">Entra en «Mi cuenta» y pulsa «Renovar»${d.price ? ` (${esc(d.price)})` : ""}. Si quieres cambiar de clases, también puedes hacerlo allí.</p>
 ${button(studio, d.accountUrl, "Renovar mi abono")}`;
-  return { subject: `Tu abono termina el ${d.endsLabel}`, html: layout(studio, body) };
+  return {
+    subject: `Tu abono termina el ${d.endsLabel}`,
+    html: layout(studio, body),
+  };
 }
 
 /** Varios correos de una vez (hasta 100 por llamada). */
@@ -114,7 +154,10 @@ export async function sendEmailBatch(
     }));
     const res = await fetch("https://api.resend.com/emails/batch", {
       method: "POST",
-      headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
+      headers: {
+        Authorization: `Bearer ${key}`,
+        "Content-Type": "application/json",
+      },
       body: JSON.stringify(chunk),
     });
     if (!res.ok) {
@@ -138,7 +181,10 @@ export async function sendEmail(opts: {
   if (!key) return { sent: false, reason: "not_configured" };
   const res = await fetch("https://api.resend.com/emails", {
     method: "POST",
-    headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
+    headers: {
+      Authorization: `Bearer ${key}`,
+      "Content-Type": "application/json",
+    },
     body: JSON.stringify({
       from: `${opts.fromName.replace(/[<>"]/g, "")} <${EMAIL_FROM_ADDRESS}>`,
       to: [opts.to],
@@ -149,7 +195,114 @@ export async function sendEmail(opts: {
   });
   if (!res.ok) {
     const detail = await res.text().catch(() => "");
-    return { sent: false, reason: `resend_${res.status} ${detail.slice(0, 200)}` };
+    return {
+      sent: false,
+      reason: `resend_${res.status} ${detail.slice(0, 200)}`,
+    };
   }
   return { sent: true };
+}
+
+/* ── Alquiler de salas ── */
+
+export type RoomMail = {
+  name: string | null;
+  room: string;
+  whenLabel: string; // «lunes, 30 de noviembre · 11:00–13:00»
+  price: string;
+  purpose: string | null;
+  paymentInfo: string | null;
+  rules: string | null;
+  manageUrl: string;
+};
+
+const roomBox = (d: RoomMail) =>
+  `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f6f3ee;border-radius:12px;margin:0 0 16px"><tr><td style="padding:14px 16px;font-size:15px;line-height:1.5">
+<b>${esc(d.room)}</b><br>${esc(d.whenLabel)}<br>Precio: <b>${esc(d.price)}</b>${d.purpose ? `<br><span style="color:#7a736b">${esc(d.purpose)}</span>` : ""}
+</td></tr></table>`;
+
+const hi = (name: string | null) =>
+  name ? `Hola, ${esc(name.split(" ")[0])}:` : "¡Hola!";
+
+/** El cliente ha enviado la solicitud (la escuela confirma cada reserva). */
+export function roomRequestedEmail(studio: EmailStudio, d: RoomMail) {
+  const body = `<p style="margin:0 0 12px">${hi(d.name)}</p>
+<p style="margin:0 0 12px">Hemos recibido tu solicitud para alquilar una sala en <b>${esc(studio.name)}</b>. La escuela la revisará y te escribiremos en cuanto la confirme.</p>
+${roomBox(d)}
+<p style="margin:0">Si no puedes venir, cancélala desde el enlace: la hora queda libre para otra persona.</p>
+${button(studio, d.manageUrl, "Ver o cancelar mi reserva")}`;
+  return {
+    subject: `Solicitud recibida: ${d.room}, ${d.whenLabel}`,
+    html: layout(studio, body),
+  };
+}
+
+/** Reserva confirmada (por la escuela o al momento): cómo pagar y cómo cancelar. */
+export function roomConfirmedEmail(studio: EmailStudio, d: RoomMail) {
+  const pay = d.paymentInfo
+    ? `<p style="margin:0 0 12px"><b>Cómo pagar:</b> ${esc(d.paymentInfo).replace(/\n/g, "<br>")}</p>`
+    : `<p style="margin:0 0 12px"><b>Pago:</b> ${esc(d.price)} en la escuela, antes de empezar.</p>`;
+  const body = `<p style="margin:0 0 12px">${hi(d.name)}</p>
+<p style="margin:0 0 12px">¡Tu reserva está <b>confirmada</b>! La sala es tuya en este horario:</p>
+${roomBox(d)}
+${pay}
+${d.rules ? `<p style="margin:0 0 12px;color:#7a736b;font-size:14px"><b>Normas de la sala:</b> ${esc(d.rules).replace(/\n/g, "<br>")}</p>` : ""}
+<p style="margin:0">¿Cambio de planes? Cancela desde el enlace para liberar la sala.</p>
+${button(studio, d.manageUrl, "Ver o cancelar mi reserva")}`;
+  return {
+    subject: `Reserva confirmada: ${d.room}, ${d.whenLabel}`,
+    html: layout(studio, body),
+  };
+}
+
+/** La escuela ha rechazado o cancelado la reserva. */
+export function roomCancelledEmail(
+  studio: EmailStudio,
+  d: RoomMail,
+  wasPending: boolean,
+) {
+  const body = `<p style="margin:0 0 12px">${hi(d.name)}</p>
+<p style="margin:0 0 12px">${
+    wasPending
+      ? `Lo sentimos: <b>${esc(studio.name)}</b> no puede confirmar tu solicitud para este horario.`
+      : `<b>${esc(studio.name)}</b> ha cancelado tu reserva.`
+  }</p>
+${roomBox(d)}
+<p style="margin:0">Puedes elegir otro día u otra hora en la página de alquiler. Si tienes dudas, responde a este correo.</p>
+${button(studio, d.manageUrl, "Buscar otra hora")}`;
+  return {
+    subject: `${wasPending ? "Solicitud no confirmada" : "Reserva cancelada"}: ${d.room}, ${d.whenLabel}`,
+    html: layout(studio, body),
+  };
+}
+
+/** Para la escuela: nueva solicitud o cancelación del cliente. */
+export function roomSchoolEmail(
+  studio: EmailStudio,
+  d: RoomMail & {
+    email: string | null;
+    phone: string | null;
+    adminUrl: string;
+  },
+  kind: "requested" | "booked" | "cancelled",
+) {
+  const title =
+    kind === "requested"
+      ? "Nueva solicitud de sala"
+      : kind === "booked"
+        ? "Nueva reserva de sala"
+        : "Reserva de sala cancelada";
+  const who = [d.name, d.phone, d.email]
+    .filter(Boolean)
+    .map((x) => esc(x!))
+    .join(" · ");
+  const body = `<p style="margin:0 0 12px"><b>${title}</b></p>
+${roomBox(d)}
+<p style="margin:0 0 12px">${kind === "cancelled" ? "Cancelada por" : "De"}: ${who || "—"}</p>
+${kind === "requested" ? `<p style="margin:0">Confírmala o recházala en el panel. El cliente recibe un email con tu respuesta.</p>` : kind === "cancelled" ? `<p style="margin:0">La hora vuelve a estar libre.</p>` : ""}
+${button(studio, d.adminUrl, kind === "requested" ? "Confirmar en el panel" : "Ver en el panel")}`;
+  return {
+    subject: `${title}: ${d.room}, ${d.whenLabel}`,
+    html: layout(studio, body),
+  };
 }

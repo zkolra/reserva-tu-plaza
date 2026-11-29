@@ -9,6 +9,7 @@ import PushToggle from "@/components/PushToggle";
 import NotificationBell from "@/components/NotificationBell";
 import { formatPrice } from "@/lib/pricing";
 import { formatDayLong, formatInTz, localDate } from "@/lib/private";
+import { notifyRoom } from "@/lib/rooms";
 import type { SupabaseConfig } from "@/lib/useAccount";
 import { useSession } from "@/lib/useSession";
 
@@ -144,6 +145,16 @@ export default function StudentAccount({
     days: 7,
   });
   const [absences, setAbsences] = useState<Absence[]>([]);
+  const [roomBookings, setRoomBookings] = useState<
+    {
+      id: string;
+      room_name: string;
+      starts_at: string;
+      ends_at: string;
+      status: string;
+      price_cents: number;
+    }[]
+  >([]);
   const [both, setBothState] = useState(false);
   const [pending, setPending] = useState<{
     from: string;
@@ -259,6 +270,17 @@ export default function StudentAccount({
         days: rl.data.recover_window_days,
       });
     setAbsences(ab.error ? [] : ((ab.data ?? []) as unknown as Absence[]));
+    // Reservas de sala (módulo de alquiler, migración 0027)
+    const { data: me } = await sb.auth.getUser();
+    const rb = await sb
+      .from("room_bookings")
+      .select("id, room_name, starts_at, ends_at, status, price_cents")
+      .eq("studio_id", studio.id)
+      .eq("user_id", me.user?.id ?? "")
+      .neq("status", "cancelled")
+      .gte("ends_at", new Date().toISOString())
+      .order("starts_at");
+    setRoomBookings(rb.error ? [] : ((rb.data ?? []) as typeof roomBookings));
     // Solo la asistencia propia (el personal de la escuela podría ver la de todos)
     const myIds = ((m.data ?? []) as { id: string }[]).map((x) => x.id);
     const a = await sb
@@ -381,13 +403,11 @@ export default function StudentAccount({
     e.preventDefault();
     if (!sb || !userId) return;
     setError(null);
-    const { error } = await sb
-      .from("profiles")
-      .upsert({
-        user_id: userId,
-        full_name: name.trim() || null,
-        phone: phone.trim() || null,
-      });
+    const { error } = await sb.from("profiles").upsert({
+      user_id: userId,
+      full_name: name.trim() || null,
+      phone: phone.trim() || null,
+    });
     if (error) setError(error.message);
     else flash("Datos guardados ✓");
   }
@@ -1297,6 +1317,75 @@ export default function StudentAccount({
           <p className="mt-2 text-xs text-muted">
             Puedes cancelar hasta {studio.cancel_hours} h antes de la clase.
           </p>
+        </section>
+      )}
+
+      {/* ── Reservas de sala ── */}
+      {roomBookings.length > 0 && (
+        <section className="flex flex-col gap-3 rounded-3xl bg-white p-5">
+          <h2 className="font-display text-xl font-bold">
+            Mis reservas de sala
+          </h2>
+          {roomBookings.map((b) => (
+            <div
+              key={b.id}
+              className="flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-paper px-4 py-3"
+            >
+              <div className="min-w-0 text-sm">
+                <b>{b.room_name}</b>
+                <div className="first-letter:uppercase">
+                  {formatInTz(b.starts_at, tz, {
+                    weekday: "long",
+                    day: "numeric",
+                    month: "long",
+                    hour: "2-digit",
+                    minute: "2-digit",
+                  })}
+                  –
+                  {formatInTz(b.ends_at, tz, {
+                    hour: "2-digit",
+                    minute: "2-digit",
+                  })}
+                </div>
+                <div className="text-xs text-muted">
+                  {b.status === "pending"
+                    ? "Pendiente de confirmar"
+                    : "Confirmada"}{" "}
+                  · {formatPrice(b.price_cents, studio.currency)}
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={async () => {
+                  if (
+                    !window.confirm(
+                      `¿Cancelar la reserva de ${b.room_name}? La hora queda libre para otra persona.`,
+                    )
+                  )
+                    return;
+                  const { error } = await sb!.rpc("cancel_my_room_booking", {
+                    p_id: b.id,
+                  });
+                  if (error) window.alert(error.message);
+                  else {
+                    notifyRoom(sb!, b.id, "client_cancelled");
+                    setRoomBookings((list) =>
+                      list.filter((x) => x.id !== b.id),
+                    );
+                  }
+                }}
+                className="h-10 rounded-xl border border-line bg-white px-4 text-sm font-bold"
+              >
+                Cancelar
+              </button>
+            </div>
+          ))}
+          <Link
+            href={`/${studio.slug}/salas`}
+            className="text-sm font-semibold underline"
+          >
+            Reservar otra sala
+          </Link>
         </section>
       )}
 

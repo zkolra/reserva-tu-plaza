@@ -4,7 +4,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { useCallback, useEffect, useState } from "react";
 import { formatPrice } from "@/lib/pricing";
 import { formatInTz, localDate, localToIso } from "@/lib/private";
-import { durationLabel, hm, type RentHours } from "@/lib/rooms";
+import { durationLabel, hm, notifyRoom, type RentHours } from "@/lib/rooms";
 
 type StudioLite = {
   id: string;
@@ -249,6 +249,13 @@ function Bookings({
       p_status: status,
     });
     if (error) setError(error.message);
+    else
+      notifyRoom(
+        sb,
+        b.id,
+        status === "confirmed" ? "school_confirmed" : "school_cancelled",
+        b.status === "pending",
+      );
     onChanged();
   }
 
@@ -380,7 +387,7 @@ function AddBooking({
     e.preventDefault();
     setError(null);
     setBusy(true);
-    const { error } = await sb.rpc("admin_book_room", {
+    const { data: newId, error } = await sb.rpc("admin_book_room", {
       p_room: roomId,
       p_start: localToIso(date, time, tz),
       p_minutes: Number(minutes),
@@ -393,7 +400,11 @@ function AddBooking({
     });
     setBusy(false);
     if (error) setError(error.message);
-    else onDone();
+    else {
+      // Si dejó email, el cliente recibe la confirmación con cómo pagar
+      if (email.trim()) notifyRoom(sb, newId as string, "requested");
+      onDone();
+    }
   }
 
   if (rooms.length === 0)
@@ -968,8 +979,22 @@ function RulesBox({
   const [min, setMin] = useState(String(rules.rent_min_minutes));
   const [confirm, setConfirm] = useState(rules.rent_requires_confirmation);
   const [text, setText] = useState(rules.rent_rules ?? "");
+  const [payInfo, setPayInfo] = useState<string | null>(null); // null = falta la migración 0031
   const [msg, setMsg] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    sb.from("studios")
+      .select("rent_payment_info")
+      .eq("id", studio.id)
+      .maybeSingle()
+      .then(({ data, error }) => {
+        if (!error)
+          setPayInfo(
+            (data as { rent_payment_info: string | null } | null)
+              ?.rent_payment_info ?? "",
+          );
+      });
+  }, [sb, studio.id]);
 
   async function save(e: React.FormEvent) {
     e.preventDefault();
@@ -984,6 +1009,13 @@ function RulesBox({
         rent_rules: text.trim() || null,
       })
       .eq("id", studio.id);
+    if (!error && payInfo !== null) {
+      const r = await sb
+        .from("studios")
+        .update({ rent_payment_info: payInfo.trim() || null })
+        .eq("id", studio.id);
+      if (r.error) return setError(r.error.message);
+    }
     if (error) setError(error.message);
     else {
       setMsg("Guardado ✓");
@@ -1065,6 +1097,25 @@ function RulesBox({
           className="rounded-xl border border-line bg-white p-3 text-sm font-normal text-ink outline-none focus:border-ink"
         />
       </Field>
+      {payInfo !== null ? (
+        <Field label="Cómo se paga (sale en el email de confirmación)">
+          <textarea
+            value={payInfo}
+            onChange={(e) => setPayInfo(e.target.value)}
+            rows={3}
+            placeholder="Bizum al 600 000 000 o transferencia a ES00 0000 0000 0000 0000 0000, con tu nombre y la fecha. También en recepción."
+            className="rounded-xl border border-line bg-white p-3 text-sm font-normal text-ink outline-none focus:border-ink"
+          />
+          <span className="font-normal">
+            Vacío = «pago en la escuela, antes de empezar». Cuando activemos el
+            pago online, el email llevará el enlace de pago.
+          </span>
+        </Field>
+      ) : (
+        <p className="text-xs text-muted">
+          Para escribir cómo se paga, ejecuta la migración 0031.
+        </p>
+      )}
       <button
         type="submit"
         className="h-11 w-fit rounded-xl bg-ink px-5 text-sm font-bold text-white"

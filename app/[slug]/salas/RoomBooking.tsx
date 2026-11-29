@@ -16,6 +16,7 @@ import {
   type Busy,
   type RentData,
   hoursSummary,
+  notifyRoom,
   roomIntervals,
 } from "@/lib/rooms";
 import type { SupabaseConfig } from "@/lib/useAccount";
@@ -263,6 +264,7 @@ export default function RoomBooking({
       .eq("id", id)
       .single();
     setDone((b as MyBooking) ?? null);
+    notifyRoom(sb, id as string, "requested");
     setStep("done");
     setStart(null);
     loadBusy();
@@ -293,6 +295,7 @@ export default function RoomBooking({
       return;
     const { error } = await sb.rpc("cancel_my_room_booking", { p_id: b.id });
     if (error) setError(error.message);
+    else notifyRoom(sb, b.id, "client_cancelled");
     loadMine();
     loadBusy();
   }
@@ -618,7 +621,9 @@ export default function RoomBooking({
               ) : (
                 <div className="flex flex-col gap-1 rounded-xl bg-paper px-3 py-2.5 text-sm">
                   <b>{room.name}</b>
-                  <span className="inline-block first-letter:uppercase">{formatDayLong(day)}</span>
+                  <span className="inline-block first-letter:uppercase">
+                    {formatDayLong(day)}
+                  </span>
                   <span className="text-muted">
                     {start
                       ? `${start} – ${fromMin(toMin(start) + minutes)} · `
