@@ -27,8 +27,12 @@ type RosterRow = {
   email: string | null;
   phone: string | null;
   role: "leader" | "follower" | "none";
-  kind: "abono" | "prueba" | "visitante";
+  kind: "abono" | "prueba" | "visitante" | "recuperacion";
   present: boolean | null;
+  /** Avisó con «No voy» (ausencia registrada) */
+  absent?: boolean;
+  /** Baila los dos roles */
+  both?: boolean;
 };
 
 type Cancellation = { id: string; series_id: string | null; reason: string | null; date_from: string; date_to: string };
@@ -85,7 +89,52 @@ export default function Attendance({ sb, studio }: { sb: SupabaseClient; studio:
     setRsvp(rv.error ? {} : Object.fromEntries((rv.data ?? []).map((x) => [`${x.series_id}|${x.user_id}`, x.going as boolean])));
     if (s.error || r.error) setError((s.error ?? r.error)!.message);
     setSeries((s.data ?? []) as unknown as Series[]);
-    setRoster((r.data ?? []) as RosterRow[]);
+    let rows = (r.data ?? []) as RosterRow[];
+    // Recuperaciones y «Ambos» (migración 0026; si falta, se ignora)
+    const ab = await sb
+      .from("class_absences")
+      .select("series_id, class_date, membership_id, user_id, role, used_series, used_date")
+      .eq("studio_id", studio.id)
+      .or(`class_date.eq.${date},used_date.eq.${date}`);
+    if (!ab.error && ab.data) {
+      const away = new Set(ab.data.filter((a) => a.class_date === date).map((a) => `${a.series_id}|${a.membership_id}`));
+      rows = rows.map((x) => (x.membership_id && away.has(`${x.series_id}|${x.membership_id}`) ? { ...x, absent: true } : x));
+      const rec = ab.data.filter((a) => a.used_date === date && a.used_series);
+      if (rec.length) {
+        const ids = rec.map((a) => a.user_id as string);
+        const [pr, at] = await Promise.all([
+          sb.from("profiles").select("user_id, full_name, email").in("user_id", ids),
+          sb.from("class_attendance").select("series_id, user_id, present").eq("class_date", date).in("user_id", ids),
+        ]);
+        rows = rows.concat(
+          rec.map((a) => {
+            const p = (pr.data ?? []).find((x) => x.user_id === a.user_id);
+            const att = (at.data ?? []).find((x) => x.user_id === a.user_id && x.series_id === a.used_series);
+            return {
+              series_id: a.used_series as string,
+              user_id: a.user_id as string,
+              membership_id: null,
+              attendance_id: null,
+              name: (p?.full_name as string) || (p?.email as string) || "Alumno",
+              email: (p?.email as string) ?? null,
+              phone: null,
+              role: a.role as RosterRow["role"],
+              kind: "recuperacion" as const,
+              present: (att?.present as boolean | null) ?? null,
+            };
+          }),
+        );
+      }
+    }
+    const mids = rows.map((x) => x.membership_id).filter((x): x is string => !!x);
+    if (mids.length) {
+      const bm = await sb.from("memberships").select("id, both_roles").in("id", mids);
+      if (!bm.error) {
+        const set = new Set((bm.data ?? []).filter((x) => x.both_roles).map((x) => x.id as string));
+        rows = rows.map((x) => (x.membership_id && set.has(x.membership_id) ? { ...x, both: true } : x));
+      }
+    }
+    setRoster(rows);
   }, [sb, studio.id, date]);
 
   useEffect(() => {
@@ -123,7 +172,7 @@ export default function Attendance({ sb, studio }: { sb: SupabaseClient; studio:
   }
 
   async function markAll(seriesId: string) {
-    const rows = (bySeries.get(seriesId) ?? []).filter((r) => r.kind !== "visitante" && r.present !== true);
+    const rows = (bySeries.get(seriesId) ?? []).filter((r) => r.kind !== "visitante" && !r.absent && r.present !== true);
     setRoster((prev) => prev.map((r) => (rows.includes(r) ? { ...r, present: true } : r)));
     await Promise.all(
       rows.map((r) =>
@@ -431,9 +480,9 @@ function Roster({
               className={`-mx-2 flex flex-wrap items-center gap-3 rounded-xl border-l-4 px-2 py-2.5 ${
                 r.present === true
                   ? "border-ok bg-ok-soft"
-                  : rsvpOf(r) === true
+                  : rsvpOf(r) === true || r.kind === "recuperacion"
                     ? "border-few bg-few/10"
-                    : rsvpOf(r) === false
+                    : rsvpOf(r) === false || r.absent
                       ? "border-line opacity-60"
                       : "border-line"
               }`}
@@ -446,9 +495,11 @@ function Roster({
                 <span className="ml-2 inline-flex flex-wrap gap-1 align-middle">
                   {r.kind === "prueba" && <Badge tone="blue">Clase de prueba</Badge>}
                   {r.kind === "visitante" && <Badge tone="orange">Sin abono</Badge>}
-                  {ROLE[r.role] && <Badge tone="gray">{ROLE[r.role]}</Badge>}
+                  {r.kind === "recuperacion" && <Badge tone="blue">Recupera</Badge>}
+                  {r.absent && <Badge tone="gray">Avisó que no viene</Badge>}
+                  {ROLE[r.role] && <Badge tone="gray">{r.both ? `Ambos · prefiere ${ROLE[r.role]}` : ROLE[r.role]}</Badge>}
                   {rsvpOf(r) === true && r.present !== true && <Badge tone="orange">Dijo que viene</Badge>}
-                  {rsvpOf(r) === false && <Badge tone="gray">No viene</Badge>}
+                  {rsvpOf(r) === false && !r.absent && <Badge tone="gray">No viene</Badge>}
                 </span>
                 {(r.phone || r.email) && <span className="block text-xs text-muted">{[r.phone, r.email].filter(Boolean).join(" · ")}</span>}
               </span>

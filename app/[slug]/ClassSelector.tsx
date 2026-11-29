@@ -62,6 +62,9 @@ export default function ClassSelector({
   const showRooms = rooms.length > 1;
   const roomName = (x: ClassSeries) => rooms.find((r) => r.id === x.room_id)?.name ?? "";
   const [role, setRole] = useState<DanceRole>("follower");
+  // «Ambos»: baila los dos roles; la plaza cuenta en el preferido (role)
+  const [both, setBoth] = useState(false);
+  const allowBoth = !!data.modules.roles_both;
   const [selected, setSelected] = useState<string[]>([]);
   // "abono" = abono mensual; "trial" = una sola clase de prueba
   const [purpose, setPurpose] = useState<"abono" | "trial">("abono");
@@ -128,6 +131,7 @@ export default function ClassSelector({
       setPurpose("abono");
       setSelected(mine.series);
       setRole(mine.role);
+      setBoth(mine.both);
       setAutoRenew(mine.autoRenew);
     }
   }, [restored, mine, storeKey]);
@@ -188,6 +192,7 @@ export default function ClassSelector({
       return;
     }
     const err = await account.save(selected, role, effectiveAuto, startsNext && quote ? quote.next_start : null);
+    if (!err && allowBoth) await account.setBoth(both);
     setBusy(false);
     if (err) {
       setError(err);
@@ -428,21 +433,47 @@ export default function ClassSelector({
             aria-label="Rol de baile"
           >
             <span className="text-sm font-bold">Bailo como:</span>
-            {(["follower", "leader"] as const).map((r) => (
+            {(["follower", "leader", ...(allowBoth ? (["both"] as const) : [])] as const).map((r) => {
+              const on = r === "both" ? both : !both && role === r;
+              return (
+                <button
+                  key={r}
+                  type="button"
+                  aria-pressed={on}
+                  onClick={() => {
+                    if (r === "both") setBoth(true);
+                    else {
+                      setBoth(false);
+                      setRole(r);
+                    }
+                  }}
+                  className={`h-11 rounded-xl px-4 text-sm font-bold ${
+                    on ? "bg-ink text-white" : "border border-line bg-white text-ink"
+                  }`}
+                >
+                  {r === "follower" ? "Follower" : r === "leader" ? "Leader" : "Ambos"}
+                </button>
+              );
+            })}
+          </div>
+        )}
+        {rolesOn && both && (
+          <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Rol preferido">
+            <span className="text-sm text-muted">Prefiero:</span>
+            {(["leader", "follower"] as const).map((r) => (
               <button
                 key={r}
                 type="button"
                 aria-pressed={role === r}
                 onClick={() => setRole(r)}
-                className={`h-11 rounded-xl px-4 text-sm font-bold ${
-                  role === r
-                    ? "bg-ink text-white"
-                    : "border border-line bg-white text-ink"
+                className={`h-9 rounded-lg px-3 text-sm font-bold ${
+                  role === r ? "bg-accent text-on-accent" : "border border-line bg-white"
                 }`}
               >
-                {r === "follower" ? "Follower" : "Leader"}
+                {r === "leader" ? "Leader" : "Follower"}
               </button>
             ))}
+            <span className="w-full text-xs text-muted">Tu plaza cuenta como {role === "leader" ? "leader" : "follower"}; si falta pareja, el profe puede pedirte el otro rol.</span>
           </div>
         )}
         <div className="flex flex-wrap gap-4 text-sm text-muted">

@@ -89,6 +89,7 @@ export default function AdminStudio({
   const [studio, setStudio] = useState<Studio | null>(null);
   const [allowed, setAllowed] = useState<boolean | null>(null);
   const [tab, setTab] = useState<Tab>("asistencia");
+  const [mods, setMods] = useState<Record<string, boolean>>({});
 
   useEffect(() => {
     if (!sb || !userId) return;
@@ -109,6 +110,8 @@ export default function AdminStudio({
       (s as Studio).contact_email = (c as { contact_email?: string | null } | null)?.contact_email ?? null;
       // Equipo de la escuela o superadmin de la plataforma
       const { data: ok } = await sb.rpc("is_studio_staff", { sid: s.id });
+      const { data: m } = await sb.from("studio_modules").select("module, enabled").eq("studio_id", s.id);
+      setMods(Object.fromEntries((m ?? []).map((x) => [x.module, x.enabled])));
       setStudio(s as Studio);
       setAllowed(!!ok);
     })();
@@ -131,15 +134,18 @@ export default function AdminStudio({
       </main>
     );
 
-  const tabs: [Tab, string][] = [
-    ["asistencia", "Asistencia"],
-    ["alumnos", "Alumnos"],
-    ["clases", "Clases"],
-    ["precios", "Precios"],
-    ["particulares", "Clases particulares"],
-    ["apariencia", "Apariencia"],
-    ["ajustes", "Ajustes"],
-  ];
+  // Las secciones de los módulos solo aparecen si están activados en Ajustes
+  const tabs = (
+    [
+      ["asistencia", "Asistencia"],
+      ["alumnos", "Alumnos"],
+      ["clases", "Clases"],
+      ["precios", "Precios"],
+      ["particulares", "Clases particulares"],
+      ["apariencia", "Apariencia"],
+      ["ajustes", "Ajustes"],
+    ] as [Tab, string][]
+  ).filter(([key]) => key !== "particulares" || mods.private);
 
   return (
     <div
@@ -200,7 +206,7 @@ export default function AdminStudio({
           <Appearance sb={sb} studio={studio} onSaved={setStudio} />
         )}
         {tab === "ajustes" && (
-          <Settings sb={sb} studio={studio} onSaved={setStudio} />
+          <Settings sb={sb} studio={studio} onSaved={setStudio} mods={mods} setMods={setMods} />
         )}
       </main>
     </div>
@@ -240,6 +246,7 @@ function Students({ sb, studio }: { sb: SupabaseClient; studio: Studio }) {
   const [rows, setRows] = useState<MembershipRow[] | null>(null);
   const [trials, setTrials] = useState<TrialRow[]>([]);
   const [emails, setEmails] = useState<Record<string, string>>({});
+  const [bothIds, setBothIds] = useState<Set<string>>(new Set());
   const [error, setError] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
@@ -271,6 +278,13 @@ function Students({ sb, studio }: { sb: SupabaseClient; studio: Studio }) {
       }
       const list = (data ?? []) as unknown as MembershipRow[];
       setRows(list);
+      const { data: bothRows } = await sb
+        .from("memberships")
+        .select("id")
+        .eq("studio_id", studio.id)
+        .eq("status", "active")
+        .eq("both_roles", true);
+      setBothIds(new Set((bothRows ?? []).map((b) => b.id as string)));
       const { data: t } = await sb
         .from("trial_bookings")
         .select(
@@ -387,7 +401,9 @@ function Students({ sb, studio }: { sb: SupabaseClient; studio: Studio }) {
                         ) : null,
                       )}
                     </td>
-                    <td className="px-3 py-3">{ROLE_LABEL[role]}</td>
+                    <td className="px-3 py-3">
+                      {bothIds.has(r.id) ? `Ambos · prefiere ${ROLE_LABEL[role]}` : ROLE_LABEL[role]}
+                    </td>
                     <td className="px-3 py-3">{r.plans?.name}</td>
                     <td className="px-3 py-3">
                       {r.auto_renew
@@ -627,7 +643,7 @@ function AddStudent({
     const { data: membershipId, error } = await sb.rpc("admin_create_membership", {
       p_studio: studio.id,
       p_series: picked,
-      p_role: needsRole ? role : "none",
+      p_role: needsRole ? role.replace("both-", "") : "none",
       p_name: name,
       p_email: email,
       p_phone: phone,
@@ -641,6 +657,8 @@ function AddStudent({
       setError(error.message);
       return;
     }
+    if (role.startsWith("both-") && membershipId)
+      await sb.from("memberships").update({ both_roles: true }).eq("id", membershipId);
     let note: string | null = null;
     if (email.trim() && welcome) {
       const { data: s } = await sb.auth.getSession();
@@ -725,6 +743,8 @@ function AddStudent({
               <option value="none">Elige…</option>
               <option value="leader">Leader</option>
               <option value="follower">Follower</option>
+              <option value="both-leader">Ambos · prefiere Leader</option>
+              <option value="both-follower">Ambos · prefiere Follower</option>
             </select>
           </Field>
         )}
@@ -1677,6 +1697,65 @@ function FullPassBox({ sb, studio }: { sb: SupabaseClient; studio: Studio }) {
   );
 }
 
+/** Reglas de las recuperaciones (como la normativa de Freedom: 23 h, 7 días). */
+function RecoveryRulesBox({ sb, studio }: { sb: SupabaseClient; studio: Studio }) {
+  const [hours, setHours] = useState("");
+  const [days, setDays] = useState("");
+  const [msg, setMsg] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    sb.from("studios")
+      .select("recover_notice_hours, recover_window_days")
+      .eq("id", studio.id)
+      .maybeSingle()
+      .then(({ data, error }) => {
+        if (error) setError("Falta ejecutar la migración 0026 en Supabase.");
+        else if (data) {
+          setHours(String(data.recover_notice_hours));
+          setDays(String(data.recover_window_days));
+        }
+      });
+  }, [sb, studio.id]);
+  return (
+    <form
+      onSubmit={async (e) => {
+        e.preventDefault();
+        setError(null);
+        const { error } = await sb
+          .from("studios")
+          .update({ recover_notice_hours: Number(hours), recover_window_days: Number(days) })
+          .eq("id", studio.id);
+        if (error) setError(error.message);
+        else {
+          setMsg("Guardado ✓");
+          setTimeout(() => setMsg(null), 1500);
+        }
+      }}
+      className="flex flex-col gap-3 rounded-2xl bg-white p-5"
+    >
+      <div>
+        <h2 className="text-base font-bold">Recuperaciones</h2>
+        <p className="mt-1 text-sm text-muted">
+          El alumno pulsa «No voy» en su cuenta. Si avisa a tiempo, puede recuperar la clase otro día: la misma clase, en su nivel o
+          uno inferior, si hay plaza. Si avisa tarde, la clase cuenta como hecha.
+        </p>
+      </div>
+      <div className="flex flex-wrap items-end gap-3">
+        <Field label="Avisar al menos (horas antes)">
+          <input type="number" min={0} max={168} required value={hours} onChange={(e) => setHours(e.target.value)} className={`${inputCls} w-40`} />
+        </Field>
+        <Field label="Recuperar en los siguientes (días)">
+          <input type="number" min={1} max={60} required value={days} onChange={(e) => setDays(e.target.value)} className={`${inputCls} w-40`} />
+        </Field>
+        <button type="submit" className="h-11 rounded-xl bg-ink px-4 text-sm font-bold text-white">
+          {msg ?? "Guardar"}
+        </button>
+      </div>
+      {error && <ErrorBox text={error} />}
+    </form>
+  );
+}
+
 /** Modo prueba: los alumnos ven un aviso con el email de la escuela. */
 function TestModeBox({ sb, studio }: { sb: SupabaseClient; studio: Studio }) {
   const [on, setOn] = useState<boolean | null>(null);
@@ -1975,6 +2054,21 @@ const COMING_SOON = ["room_rental", "online", "payments"];
 
 const MODULES: [string, string, string][] = [
   [
+    "private",
+    "Clases particulares",
+    "Reservas de clases privadas con tus profesores. Aparece la sección «Clases particulares» en el panel y en tu web.",
+  ],
+  [
+    "recoveries",
+    "Recuperaciones",
+    "Quien avisa a tiempo de que no viene puede recuperar la clase otro día.",
+  ],
+  [
+    "roles_both",
+    "Rol «Ambos»",
+    "El alumno puede elegir Leader, Follower o Ambos (con su rol preferido).",
+  ],
+  [
     "roles",
     "Plazas separadas Leader / Follower",
     "Para clases en pareja: el grupo se mantiene equilibrado.",
@@ -2005,28 +2099,20 @@ function Settings({
   sb,
   studio,
   onSaved,
+  mods,
+  setMods,
 }: {
   sb: SupabaseClient;
   studio: Studio;
   onSaved: (s: Studio) => void;
+  mods: Record<string, boolean>;
+  setMods: (m: Record<string, boolean>) => void;
 }) {
-  const [mods, setMods] = useState<Record<string, boolean>>({});
   const [name, setName] = useState(studio.name);
   const [contact, setContact] = useState(studio.contact_email ?? "");
   const [hours, setHours] = useState(String(studio.cancel_hours));
   const [msg, setMsg] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    sb.from("studio_modules")
-      .select("module, enabled")
-      .eq("studio_id", studio.id)
-      .then(({ data }) =>
-        setMods(
-          Object.fromEntries((data ?? []).map((m) => [m.module, m.enabled])),
-        ),
-      );
-  }, [sb, studio.id]);
 
   async function toggle(module: string) {
     const enabled = !mods[module];
@@ -2222,6 +2308,8 @@ function Settings({
           ))}
         </div>
       </fieldset>
+
+      {mods.recoveries && <RecoveryRulesBox sb={sb} studio={studio} />}
 
       <div className="rounded-2xl bg-white p-5">
         <h2 className="text-base font-bold">Módulos del estudio</h2>

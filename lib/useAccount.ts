@@ -28,6 +28,7 @@ export type MyMembership = {
   endsOn: string | null;
   /** Pagado en la escuela (efectivo, transferencia…): no se cambia online */
   paidAtSchool: boolean;
+  both: boolean;
 };
 
 let browserClient: SupabaseClient | null = null;
@@ -68,7 +69,10 @@ export function useAccount(cfg: SupabaseConfig, studioId: string) {
     }
     const rows = (data.membership_series ?? []) as { series_id: string; role: DanceRole }[];
     const withRole = rows.find((r) => r.role !== "none");
+    // «Ambos» (migración 0026); si no existe aún, false
+    const b = await sb.from("memberships").select("both_roles").eq("id", data.id).maybeSingle();
     setMine({
+      both: !b.error && !!(b.data as { both_roles?: boolean } | null)?.both_roles,
       id: data.id,
       series: rows.map((r) => r.series_id),
       role: withRole?.role ?? "follower",
@@ -155,5 +159,10 @@ export function useAccount(cfg: SupabaseConfig, studioId: string) {
     [sb, studioId],
   );
 
-  return { enabled: !!sb, ready, email, mine, enrollmentDue, trialAvailable, sendLink, save, bookTrial, signOut, quote };
+  async function setBoth(value: boolean) {
+    if (!sb) return;
+    await sb.rpc("set_my_both_roles", { p_studio: studioId, p_both: value });
+  }
+
+  return { enabled: !!sb, ready, email, mine, enrollmentDue, trialAvailable, sendLink, save, bookTrial, signOut, quote, setBoth };
 }

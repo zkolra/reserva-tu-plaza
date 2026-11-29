@@ -69,6 +69,22 @@ export default function StudentAccount({ studio, cfg }: { studio: AccountStudio;
   const [attendance, setAttendance] = useState<Att[]>([]);
   const [payments, setPayments] = useState<{ id: string; membership_id: string; period_start: string; period_end: string | null; amount_cents: number; status: string }[]>([]);
   const [rsvp, setRsvp] = useState<Record<string, boolean>>({});
+  type Absence = {
+    id: string;
+    series_id: string;
+    class_date: string;
+    recoverable: boolean;
+    recover_until: string | null;
+    used_series: string | null;
+    used_date: string | null;
+    orig: { name: string; level: string | null; start_time: string } | null;
+    used: { name: string; level: string | null; start_time: string } | null;
+  };
+  const [mods, setMods] = useState<Record<string, boolean>>({});
+  const [rules, setRules] = useState<{ hours: number; days: number }>({ hours: 23, days: 7 });
+  const [absences, setAbsences] = useState<Absence[]>([]);
+  const [both, setBothState] = useState(false);
+  const [options, setOptions] = useState<Record<string, { series_id: string; class_date: string; name: string; level: string | null; start_time: string; room: string | null; free: number }[] | null>>({});
   const [cancels, setCancels] = useState<{ series_id: string | null; date_from: string; date_to: string; reason: string | null }[]>([]);
   const [name, setName] = useState("");
   const [phone, setPhone] = useState("");
@@ -110,6 +126,22 @@ export default function StudentAccount({ studio, cfg }: { studio: AccountStudio;
     setCancels(cx.data ?? []);
     const rv = await sb.from("class_rsvp").select("series_id, class_date, going").eq("user_id", userId).gte("class_date", localDate(tz, 0));
     if (!rv.error) setRsvp(Object.fromEntries((rv.data ?? []).map((x) => [`${x.series_id}|${x.class_date}`, x.going as boolean])));
+    // Módulos, reglas de recuperación, ausencias y «Ambos» (migración 0026; si falta, se ignora)
+    const [md, rl, ab] = await Promise.all([
+      sb.from("studio_modules").select("module, enabled").eq("studio_id", studio.id),
+      sb.from("studios").select("recover_notice_hours, recover_window_days").eq("id", studio.id).maybeSingle(),
+      sb
+        .from("class_absences")
+        .select(
+          "id, series_id, class_date, recoverable, recover_until, used_series, used_date, orig:class_series!class_absences_series_id_fkey(name, level, start_time), used:class_series!class_absences_used_series_fkey(name, level, start_time)",
+        )
+        .eq("user_id", userId)
+        .gte("class_date", localDate(tz, -14))
+        .order("class_date"),
+    ]);
+    setMods(Object.fromEntries((md.data ?? []).map((x) => [x.module, x.enabled as boolean])));
+    if (!rl.error && rl.data) setRules({ hours: rl.data.recover_notice_hours, days: rl.data.recover_window_days });
+    setAbsences(ab.error ? [] : ((ab.data ?? []) as unknown as Absence[]));
     // Solo la asistencia propia (el personal de la escuela podría ver la de todos)
     const myIds = ((m.data ?? []) as { id: string }[]).map((x) => x.id);
     const a = await sb
@@ -131,6 +163,11 @@ export default function StudentAccount({ studio, cfg }: { studio: AccountStudio;
         for (const e of extra.data ?? []) Object.assign(list.find((x) => x.id === e.id) ?? {}, e);
     }
     setMemberships(list);
+    const act = list.find((x) => x.status === "active");
+    if (act) {
+      const b = await sb.from("memberships").select("both_roles").eq("id", act.id).maybeSingle();
+      setBothState(!b.error && !!(b.data as { both_roles?: boolean } | null)?.both_roles);
+    }
     // Pagos (migración 0022); si aún no existe, se ignora
     if (list.length) {
       const pays = await sb
@@ -209,6 +246,12 @@ export default function StudentAccount({ studio, cfg }: { studio: AccountStudio;
     }
     if (trial && trial.status !== "cancelled" && trial.class_date === date && trial.class_series)
       week.push({ date, time: hhmm(trial.class_series.start_time), name: trial.class_series.name, extra: "Clase de prueba", trial: true, cancelled: cancelReason(undefined, date) });
+  }
+  for (const a of absences) {
+    if (!a.used_date || !a.used) continue;
+    if (a.used_date < localDate(tz, 0) || a.used_date > localDate(tz, 6)) continue;
+    if (a.used_date === localDate(tz, 0) && hhmm(a.used.start_time) <= nowHm) continue;
+    week.push({ date: a.used_date, time: hhmm(a.used.start_time), name: a.used.name, extra: "Recuperación" });
   }
   week.sort((x, y) => (x.date + x.time).localeCompare(y.date + y.time));
   const todayLocal = localDate(tz, 0);
@@ -299,7 +342,7 @@ export default function StudentAccount({ studio, cfg }: { studio: AccountStudio;
                       <span className="text-muted">
                         {ms.class_series.level ? ` · ${ms.class_series.level}` : ""}
                         {ms.class_series.rooms?.name ? ` · ${ms.class_series.rooms.name}` : ""}
-                        {ROLE[ms.role] ? ` · ${ROLE[ms.role]}` : ""}
+                        {ROLE[ms.role] ? (both ? ` · Ambos (prefiere ${ROLE[ms.role]})` : ` · ${ROLE[ms.role]}`) : ""}
                       </span>
                     </span>
                     <span className="font-semibold">
@@ -310,6 +353,22 @@ export default function StudentAccount({ studio, cfg }: { studio: AccountStudio;
               )}
             </ul>
 
+            {mods.roles_both && active.membership_series.some((ms) => ms.role === "leader" || ms.role === "follower") && (
+              <label className="flex items-center gap-2 text-sm">
+                <input
+                  type="checkbox"
+                  checked={both}
+                  onChange={async (e) => {
+                    const v = e.target.checked;
+                    setBothState(v);
+                    await sb!.rpc("set_my_both_roles", { p_studio: studio.id, p_both: v });
+                    flash(v ? "Listo: bailas los dos roles (Ambos)." : "Listo: solo tu rol principal.");
+                  }}
+                  className="h-5 w-5"
+                />
+                Bailo los dos roles (Ambos). Si falta pareja, el profe puede pedirme el otro rol.
+              </label>
+            )}
             <div className={`rounded-xl px-3 py-3 text-sm ${active.auto_renew && !paidAtSchool ? "bg-ok-soft text-ok-text" : "bg-paper"}`}>
               {paidAtSchool ? (
                 <>
@@ -483,6 +542,27 @@ export default function StudentAccount({ studio, cfg }: { studio: AccountStudio;
                             onClick={async () => {
                               if (!sb) return;
                               setRsvp({ ...rsvp, [key]: going });
+                              const absent = absences.some((a) => a.series_id === w.seriesId && a.class_date === w.date);
+                              if (!going && mods.recoveries) {
+                                const { data, error } = await sb.rpc("cancel_my_class", { p_series: w.seriesId, p_date: w.date });
+                                if (error) setError(error.message);
+                                else {
+                                  const r = (Array.isArray(data) ? data[0] : data) as { recoverable: boolean; recover_until: string | null } | null;
+                                  flash(
+                                    r?.recoverable && r.recover_until
+                                      ? `Hecho. Puedes recuperar esta clase hasta el ${day(r.recover_until)}: elige cuándo en «Recuperaciones».`
+                                      : `Hecho. Avisaste con menos de ${rules.hours} h, así que esta clase no se puede recuperar.`,
+                                  );
+                                }
+                                load();
+                                return;
+                              }
+                              if (going && absent) {
+                                const { error } = await sb.rpc("undo_my_cancel", { p_series: w.seriesId, p_date: w.date });
+                                if (error) setError(error.message);
+                                load();
+                                return;
+                              }
                               const { error } = await sb.rpc("set_my_rsvp", { p_series: w.seriesId, p_date: w.date, p_going: going });
                               if (error) {
                                 setError(error.message);
@@ -501,6 +581,99 @@ export default function StudentAccount({ studio, cfg }: { studio: AccountStudio;
                   )}
                 </li>
               ))}
+            </ul>
+          )}
+        </section>
+      )}
+
+      {/* ── Recuperaciones ── */}
+      {mods.recoveries && active && (
+        <section className="flex flex-col gap-3 rounded-3xl bg-white p-5">
+          <div>
+            <h2 className="font-display text-xl font-bold">Recuperaciones</h2>
+            <p className="mt-1 text-sm text-muted">
+              Si avisas con «No voy» al menos {rules.hours} h antes, puedes recuperar la clase en los {rules.days} días
+              siguientes, en tu nivel o uno inferior, si hay plaza.
+            </p>
+          </div>
+          {absences.filter((a) => (a.recoverable && !a.used_series && a.recover_until && a.recover_until >= localDate(tz, 0)) || (a.used_date && a.used_date >= localDate(tz, 0))).length === 0 ? (
+            <p className="text-sm text-muted">No tienes clases para recuperar.</p>
+          ) : (
+            <ul className="flex flex-col gap-2">
+              {absences
+                .filter((a) => (a.recoverable && !a.used_series && a.recover_until && a.recover_until >= localDate(tz, 0)) || (a.used_date && a.used_date >= localDate(tz, 0)))
+                .map((a) => (
+                  <li key={a.id} className="flex flex-col gap-2 rounded-xl bg-paper px-3 py-3 text-sm">
+                    <span>
+                      No vas el <b>{day(a.class_date)}</b> · {a.orig?.name}
+                      {a.orig?.level ? ` ${a.orig.level}` : ""}
+                    </span>
+                    {a.used_date && a.used ? (
+                      <span className="flex flex-wrap items-center gap-3">
+                        <span className="font-semibold text-ok-text">
+                          ✓ La recuperas el {day(a.used_date)} a las {hhmm(a.used.start_time)} · {a.used.name}
+                          {a.used.level ? ` ${a.used.level}` : ""}
+                        </span>
+                        <button
+                          type="button"
+                          className="text-xs text-muted underline"
+                          onClick={() => call("cancel_my_recovery", { p_absence: a.id }, "Recuperación cancelada.", "¿Cancelar esta recuperación? Podrás elegir otra clase.")}
+                        >
+                          Cambiar
+                        </button>
+                      </span>
+                    ) : (
+                      <>
+                        <span className="text-muted">Recupérala hasta el {a.recover_until ? day(a.recover_until) : ""}.</span>
+                        {options[a.id] === undefined ? (
+                          <button
+                            type="button"
+                            className="h-10 self-start rounded-xl bg-ink px-4 font-bold text-white"
+                            onClick={async () => {
+                              if (!sb) return;
+                              setOptions({ ...options, [a.id]: null });
+                              const { data } = await sb.rpc("recovery_options", { p_absence: a.id });
+                              setOptions((o) => ({ ...o, [a.id]: (data ?? []) as NonNullable<(typeof options)[string]> }));
+                            }}
+                          >
+                            Elegir clase
+                          </button>
+                        ) : options[a.id] === null ? (
+                          <span className="text-muted">Buscando clases…</span>
+                        ) : options[a.id]!.length === 0 ? (
+                          <span className="text-muted">Ahora mismo no hay clases con plaza para recuperar.</span>
+                        ) : (
+                          <div className="flex flex-col gap-1.5">
+                            {options[a.id]!.map((o) => (
+                              <button
+                                key={o.series_id + o.class_date}
+                                type="button"
+                                disabled={o.free <= 0}
+                                onClick={() =>
+                                  call(
+                                    "book_recovery",
+                                    { p_absence: a.id, p_series: o.series_id, p_date: o.class_date },
+                                    "¡Listo! Recuperación reservada.",
+                                  )
+                                }
+                                className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-line bg-white px-3 py-2 text-left disabled:opacity-40"
+                              >
+                                <span>
+                                  <b>{cap(formatDayLong(o.class_date))}</b> · {hhmm(o.start_time)} · {o.name}
+                                  {o.level ? ` ${o.level}` : ""}
+                                  {o.room ? <span className="text-muted"> · {o.room}</span> : null}
+                                </span>
+                                <span className={o.free > 0 ? "text-ok-text" : "text-muted"}>
+                                  {o.free > 0 ? `${o.free} ${o.free === 1 ? "plaza" : "plazas"}` : "Completa"}
+                                </span>
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                      </>
+                    )}
+                  </li>
+                ))}
             </ul>
           )}
         </section>
