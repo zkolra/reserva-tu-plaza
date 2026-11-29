@@ -25,6 +25,7 @@ from (values
   ('0028_plan_changes',     exists (select 1 from information_schema.columns where table_name = 'studios' and column_name = 'change_mode')),
   ('0029_room_details',     exists (select 1 from information_schema.columns where table_name = 'rooms' and column_name = 'photos')),
   ('0030_room_hours',       exists (select 1 from information_schema.columns where table_name = 'rooms' and column_name = 'rent_hours')),
-  ('0031_room_notices',     exists (select 1 from information_schema.columns where table_name = 'studios' and column_name = 'rent_payment_info'))
+  ('0031_room_notices',     exists (select 1 from information_schema.columns where table_name = 'studios' and column_name = 'rent_payment_info')),
+  ('0032_teachers',         to_regclass('public.teacher_access') is not null)
 ) as m(n, ok)
 order by m.n;

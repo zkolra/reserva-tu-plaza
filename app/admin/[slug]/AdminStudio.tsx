@@ -11,6 +11,7 @@ import { useSession } from "@/lib/useSession";
 import LoginForm from "../LoginForm";
 import PrivateLessons from "./PrivateLessons";
 import RoomRental from "./RoomRental";
+import TeacherView from "./TeacherView";
 import Attendance from "./Attendance";
 import StudioLogo from "@/components/StudioLogo";
 import {
@@ -66,6 +67,15 @@ type Series = {
   capacity_leaders: number | null;
   capacity_followers: number | null;
   active: boolean;
+  /** Profesores con acceso (migración 0032); undefined si falta */
+  teacher_ids?: string[];
+};
+type TeacherRow = {
+  id: string;
+  name: string;
+  active: boolean;
+  email: string | null;
+  linked: boolean;
 };
 type Plan = {
   id: string;
@@ -105,6 +115,7 @@ export default function AdminStudio({
   const [allowed, setAllowed] = useState<boolean | null>(null);
   const [tab, setTab] = useState<Tab>("asistencia");
   const [mods, setMods] = useState<Record<string, boolean>>({});
+  const [teacher, setTeacher] = useState(false);
 
   useEffect(() => {
     if (!sb || !userId) return;
@@ -139,6 +150,14 @@ export default function AdminStudio({
         null;
       // Equipo de la escuela o superadmin de la plataforma
       const { data: ok } = await sb.rpc("is_studio_staff", { sid: s.id });
+      if (!ok) {
+        // ¿Es profesor de esta escuela? (migración 0032)
+        await sb.rpc("claim_teacher");
+        const { data: t } = await sb.rpc("is_studio_teacher", {
+          p_studio: s.id,
+        });
+        setTeacher(!!t);
+      }
       const { data: m } = await sb
         .from("studio_modules")
         .select("module, enabled")
@@ -153,6 +172,8 @@ export default function AdminStudio({
   if (!ready) return <p className="p-10 text-muted">Cargando…</p>;
   if (!email) return <LoginForm sb={sb} />;
   if (allowed === null) return <p className="p-10 text-muted">Cargando…</p>;
+  if (!allowed && teacher && studio)
+    return <TeacherView sb={sb} studio={studio} email={email} />;
   if (!allowed || !studio)
     return (
       <main className="mx-auto max-w-md px-6 py-20">
@@ -1123,6 +1144,7 @@ function Classes({ sb, studio }: { sb: SupabaseClient; studio: Studio }) {
   const [error, setError] = useState<string | null>(null);
   const [rolesEnabled, setRolesEnabled] = useState(false);
   const [rooms, setRooms] = useState<Room[]>([]);
+  const [teachers, setTeachers] = useState<TeacherRow[] | null>(null); // null = falta la migración 0032
 
   const load = useCallback(async () => {
     const [s, t, m, r] = await Promise.all([
@@ -1150,7 +1172,47 @@ function Classes({ sb, studio }: { sb: SupabaseClient; studio: Studio }) {
     setRooms((r.data ?? []) as Room[]);
     setRolesEnabled(!!m.data?.enabled);
     if (s.error) setError(s.error.message);
-    setList((s.data ?? []) as Series[]);
+    const seriesList = (s.data ?? []) as Series[];
+    // Profesores y quién da cada clase (migración 0032)
+    const [ti, tr, ta] = await Promise.all([
+      sb
+        .from("class_series")
+        .select("id, teacher_ids")
+        .eq("studio_id", studio.id),
+      sb
+        .from("teachers")
+        .select("id, name, active")
+        .eq("studio_id", studio.id)
+        .order("sort")
+        .order("name"),
+      sb
+        .from("teacher_access")
+        .select("teacher_id, email, user_id")
+        .eq("studio_id", studio.id),
+    ]);
+    if (!ti.error && !ta.error) {
+      for (const x of (ti.data ?? []) as {
+        id: string;
+        teacher_ids: string[];
+      }[]) {
+        const row = seriesList.find((y) => y.id === x.id);
+        if (row) row.teacher_ids = x.teacher_ids ?? [];
+      }
+      const acc = (ta.data ?? []) as {
+        teacher_id: string;
+        email: string;
+        user_id: string | null;
+      }[];
+      setTeachers(
+        (
+          (tr.data ?? []) as { id: string; name: string; active: boolean }[]
+        ).map((t) => {
+          const a = acc.find((x) => x.teacher_id === t.id);
+          return { ...t, email: a?.email ?? null, linked: !!a?.user_id };
+        }),
+      );
+    } else setTeachers(null);
+    setList(seriesList);
     setTaken(
       Object.fromEntries(
         ((t.data ?? []) as Taken[]).map((x) => [x.series_id, x]),
@@ -1188,15 +1250,21 @@ function Classes({ sb, studio }: { sb: SupabaseClient; studio: Studio }) {
         return;
       }
     }
+    const picked = (teachers ?? [])
+      .filter((t) => values.teacher_ids?.includes(t.id))
+      .map((t) => t.name);
     const row = {
       ...values,
       studio_id: studio.id,
       level: values.level || null,
-      teachers: values.teachers || null,
+      teachers: values.teachers || (picked.length ? picked.join(" y ") : null),
       capacity: values.uses_roles ? null : values.capacity,
       capacity_leaders: values.uses_roles ? values.capacity_leaders : null,
       capacity_followers: values.uses_roles ? values.capacity_followers : null,
     };
+    if (row.teacher_ids === undefined || teachers === null)
+      delete row.teacher_ids;
+    delete (row as { id?: string }).id;
     const res = id
       ? await sb.from("class_series").update(row).eq("id", id)
       : await sb.from("class_series").insert(row);
@@ -1229,6 +1297,14 @@ function Classes({ sb, studio }: { sb: SupabaseClient; studio: Studio }) {
         </button>
       </div>
       <RoomsBox sb={sb} studio={studio} rooms={rooms} onChanged={load} />
+      {teachers && (
+        <TeachersBox
+          sb={sb}
+          studio={studio}
+          teachers={teachers}
+          onChanged={load}
+        />
+      )}
       {error && <ErrorBox text={error} />}
       {editing === "new" && (
         <SeriesForm
@@ -1237,6 +1313,7 @@ function Classes({ sb, studio }: { sb: SupabaseClient; studio: Studio }) {
             room_id: rooms.length === 1 ? rooms[0].id : null,
           }}
           rooms={rooms}
+          teachers={teachers}
           rolesEnabled={rolesEnabled}
           onSave={(v) => save(v)}
           onCancel={() => setEditing(null)}
@@ -1251,6 +1328,7 @@ function Classes({ sb, studio }: { sb: SupabaseClient; studio: Studio }) {
               initial={{ ...s, start_time: hhmm(s.start_time) }}
               rolesEnabled={rolesEnabled}
               rooms={rooms}
+              teachers={teachers}
               onSave={(v) => save(v, s.id)}
               onCancel={() => setEditing(null)}
             />
@@ -1303,6 +1381,183 @@ function Classes({ sb, studio }: { sb: SupabaseClient; studio: Studio }) {
         )}
       </div>
     </section>
+  );
+}
+
+/** Profesores: nombre y email para su cabinet (solo ven sus clases y pasan lista). */
+function TeachersBox({
+  sb,
+  studio,
+  teachers,
+  onChanged,
+}: {
+  sb: SupabaseClient;
+  studio: Studio;
+  teachers: TeacherRow[];
+  onChanged: () => void;
+}) {
+  const [name, setName] = useState("");
+  const [email, setEmail] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  async function invite(teacherId: string, address: string) {
+    const { data: ses } = await sb.auth.getSession();
+    const r = await fetch("/api/emails/teacher", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${ses.session?.access_token ?? ""}`,
+      },
+      body: JSON.stringify({ teacher: teacherId }),
+    })
+      .then((x) => x.json() as Promise<{ sent?: number }>)
+      .catch(() => ({ sent: 0 }));
+    setMsg(
+      r.sent
+        ? `Invitación enviada a ${address}.`
+        : `Acceso guardado. Dile a tu profe que entre con ${address}.`,
+    );
+  }
+
+  async function add(e: React.FormEvent) {
+    e.preventDefault();
+    setError(null);
+    setMsg(null);
+    setBusy(true);
+    const existing = teachers.find(
+      (t) => t.name.trim().toLowerCase() === name.trim().toLowerCase(),
+    );
+    let id = existing?.id;
+    if (!id) {
+      const { data, error } = await sb
+        .from("teachers")
+        .insert({
+          studio_id: studio.id,
+          name: name.trim(),
+          offers_private: false,
+        })
+        .select("id")
+        .single();
+      if (error) {
+        setBusy(false);
+        return setError(error.message);
+      }
+      id = data.id as string;
+    }
+    if (email.trim()) {
+      const { error } = await sb
+        .from("teacher_access")
+        .upsert({
+          teacher_id: id,
+          studio_id: studio.id,
+          email: email.trim().toLowerCase(),
+          user_id: null,
+        });
+      if (error) {
+        setBusy(false);
+        return setError(error.message);
+      }
+      await invite(id, email.trim());
+    }
+    setBusy(false);
+    setName("");
+    setEmail("");
+    onChanged();
+  }
+
+  async function removeAccess(t: TeacherRow) {
+    if (
+      !window.confirm(
+        `¿Quitar el acceso de ${t.name}? Dejará de ver sus clases.`,
+      )
+    )
+      return;
+    const { error } = await sb
+      .from("teacher_access")
+      .delete()
+      .eq("teacher_id", t.id);
+    if (error) setError(error.message);
+    onChanged();
+  }
+
+  return (
+    <div className="rounded-2xl bg-white p-4">
+      <h2 className="text-base font-bold">Profesores</h2>
+      <p className="mt-1 text-sm text-muted">
+        Con su email, cada profe entra en su cabinet: ve solo sus clases, quién
+        viene y quién recupera, y pasa lista. No ve contactos, pagos ni ajustes.
+        En cada clase marca quién la da.
+      </p>
+      {teachers.length > 0 && (
+        <ul className="mt-3 flex flex-col gap-2">
+          {teachers.map((t) => (
+            <li
+              key={t.id}
+              className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-paper px-3 py-2 text-sm"
+            >
+              <span>
+                <b>{t.name}</b>
+                <span className="text-muted">
+                  {t.email ? ` · ${t.email}` : " · sin acceso"}
+                  {t.email && (t.linked ? " · ya ha entrado ✓" : " · invitado")}
+                </span>
+              </span>
+              {t.email && (
+                <span className="flex gap-3">
+                  <button
+                    type="button"
+                    onClick={() => invite(t.id, t.email!)}
+                    className="text-xs font-semibold underline"
+                  >
+                    Reenviar invitación
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => removeAccess(t)}
+                    className="text-xs text-muted underline"
+                  >
+                    Quitar acceso
+                  </button>
+                </span>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+      <form onSubmit={add} className="mt-3 flex flex-wrap items-end gap-2">
+        <Field label="Nombre">
+          <input
+            required
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            className={`${inputCls} w-44`}
+          />
+        </Field>
+        <Field label="Email para entrar">
+          <input
+            type="email"
+            value={email}
+            onChange={(e) => setEmail(e.target.value)}
+            className={`${inputCls} w-60`}
+          />
+        </Field>
+        <button
+          type="submit"
+          disabled={busy}
+          className="h-11 rounded-xl bg-ink px-4 text-sm font-bold text-white disabled:opacity-40"
+        >
+          {busy ? "Guardando…" : "+ Añadir profe"}
+        </button>
+      </form>
+      <p className="mt-1 text-xs text-muted">
+        Si el profe ya está en la lista, escribe su nombre y su email para darle
+        acceso.
+      </p>
+      {msg && <p className="mt-2 text-sm font-semibold text-ok-text">{msg}</p>}
+      {error && <ErrorBox text={error} />}
+    </div>
   );
 }
 
@@ -1442,12 +1697,14 @@ function SeriesForm({
   initial,
   rolesEnabled,
   rooms,
+  teachers,
   onSave,
   onCancel,
 }: {
   initial: Omit<Series, "id">;
   rolesEnabled: boolean;
   rooms: Room[];
+  teachers: TeacherRow[] | null;
   onSave: (v: Omit<Series, "id">) => void;
   onCancel: () => void;
 }) {
@@ -1479,13 +1736,46 @@ function SeriesForm({
           className={inputCls}
         />
       </Field>
-      <Field label="Profes">
+      <Field label="Profes (texto en el horario)">
         <input
           value={v.teachers ?? ""}
           onChange={(e) => set("teachers", e.target.value)}
           className={inputCls}
         />
       </Field>
+      {teachers && teachers.filter((t) => t.active).length > 0 && (
+        <div className="col-span-full flex flex-col gap-1.5">
+          <span className="text-xs font-bold text-muted">
+            Quién da esta clase (la ve en su cabinet de profesor)
+          </span>
+          <div className="flex flex-wrap gap-2">
+            {teachers
+              .filter((t) => t.active)
+              .map((t) => {
+                const on = (v.teacher_ids ?? []).includes(t.id);
+                return (
+                  <button
+                    key={t.id}
+                    type="button"
+                    aria-pressed={on}
+                    onClick={() =>
+                      set(
+                        "teacher_ids",
+                        on
+                          ? (v.teacher_ids ?? []).filter((x) => x !== t.id)
+                          : [...(v.teacher_ids ?? []), t.id],
+                      )
+                    }
+                    className={`h-10 rounded-xl px-3 text-sm font-bold ${on ? "bg-ink text-white" : "bg-[#ece7e1] text-[#8f8880]"}`}
+                  >
+                    {on ? "✓ " : ""}
+                    {t.name}
+                  </button>
+                );
+              })}
+          </div>
+        </div>
+      )}
       <Field label="Día">
         <select
           value={v.weekday}

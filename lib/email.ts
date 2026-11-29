@@ -306,3 +306,18 @@ ${button(studio, d.adminUrl, kind === "requested" ? "Confirmar en el panel" : "V
     html: layout(studio, body),
   };
 }
+
+/** La escuela da acceso a un profesor a su cabinet. */
+export function teacherInviteEmail(
+  studio: EmailStudio,
+  d: { name: string; email: string; url: string },
+) {
+  const body = `<p style="margin:0 0 12px">${hi(d.name)}</p>
+<p style="margin:0 0 12px"><b>${esc(studio.name)}</b> te ha dado acceso a tu cabinet de profesor. Allí ves tus clases de cada día, quién está apuntado, quién ha dicho que viene y quién viene a recuperar, y pasas lista tocando el nombre.</p>
+<p style="margin:0">Entra con este email: <b>${esc(d.email)}</b>. Te mandaremos un enlace, sin contraseña. Después puedes instalarlo en el móvil como una app.</p>
+${button(studio, d.url, "Entrar en mi cabinet")}`;
+  return {
+    subject: `Tu cabinet de profesor en ${studio.name}`,
+    html: layout(studio, body),
+  };
+}
