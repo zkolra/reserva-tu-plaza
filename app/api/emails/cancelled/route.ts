@@ -57,6 +57,15 @@ export async function POST(request: Request) {
     sb,
   );
 
+  // «Mis avisos»: queda guardado para leerlo después
+  await sb.rpc("notify_class", {
+    p_series: series,
+    p_date: date,
+    p_title: `Clase cancelada: ${s.name as string}`,
+    p_body: `${pushLabel} a las ${(s.start_time as string).slice(0, 5)}${c.reason ? ` · ${c.reason as string}` : ""}`,
+    p_url: `/${studio.slug}/cuenta`,
+  });
+
   if (emails.length === 0) return Response.json({ sent: 0, pushed: push.sent, reason: "nobody" });
 
   const [y, m, d] = date.split("-").map(Number);

@@ -6,6 +6,7 @@ import LoginForm from "@/app/admin/LoginForm";
 import PasswordBox from "@/components/PasswordBox";
 import InstallApp from "@/components/InstallApp";
 import PushToggle from "@/components/PushToggle";
+import NotificationBell from "@/components/NotificationBell";
 import { formatPrice } from "@/lib/pricing";
 import { formatDayLong, formatInTz, localDate } from "@/lib/private";
 import type { SupabaseConfig } from "@/lib/useAccount";
@@ -240,7 +241,7 @@ export default function StudentAccount({ studio, cfg }: { studio: AccountStudio;
 
   return (
     <main className="mx-auto flex w-full max-w-4xl flex-col gap-5 px-4 py-8 sm:px-6">
-      <div className="flex flex-wrap items-end justify-between gap-3">
+      <div className="flex items-start justify-between gap-3">
         <div>
           <h1 className="font-display text-3xl font-bold">Mi cuenta</h1>
           <p className="mt-1 text-sm text-muted">
@@ -250,6 +251,7 @@ export default function StudentAccount({ studio, cfg }: { studio: AccountStudio;
             </button>
           </p>
         </div>
+        {sb && <NotificationBell sb={sb} studioId={studio.id} />}
       </div>
 
       {invited && invited !== email.toLowerCase() && (

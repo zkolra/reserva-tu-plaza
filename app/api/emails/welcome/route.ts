@@ -55,5 +55,11 @@ export async function POST(request: Request) {
     accountUrl: `${origin}/${studio.slug}/cuenta?email=${encodeURIComponent(email)}`,
   });
   const result = await sendEmail({ to: email, ...mail, fromName: studio.name, replyTo: studio.contact_email });
+  await sb.rpc("notify_membership", {
+    p_membership: membership,
+    p_title: `Ya tienes tu plaza en ${studio.name}`,
+    p_body: classes.map((c) => c.name).join(", ") || null,
+    p_url: `/${studio.slug}/cuenta`,
+  });
   return Response.json(result);
 }

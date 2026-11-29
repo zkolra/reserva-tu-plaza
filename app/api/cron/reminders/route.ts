@@ -59,6 +59,16 @@ export async function POST(request: Request) {
     sent += res.sent;
     if (res.sent === mails.length) done.push(...list.map((r) => r.membership_id));
   }
+  // «Mis avisos»
+  for (const r of rows)
+    await sb.rpc("cron_notify_membership", {
+      p_secret: secret,
+      p_membership: r.membership_id,
+      p_title: `Tu abono termina el ${fmt(r.ends_on, { day: "numeric", month: "long" })}`,
+      p_body: "Entra en «Mi cuenta» y pulsa «Renovar».",
+      p_url: `/${r.studio_slug}/cuenta`,
+    });
+
   // Push a quien tenga avisos activados
   let pushed = 0;
   if (rows.length) {
