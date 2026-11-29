@@ -15,6 +15,8 @@ import {
   toMin,
   type Busy,
   type RentData,
+  hoursSummary,
+  roomIntervals,
 } from "@/lib/rooms";
 import type { SupabaseConfig } from "@/lib/useAccount";
 import { useSession } from "@/lib/useSession";
@@ -75,13 +77,20 @@ export default function RoomBooking({
   const room = rooms.find((r) => r.id === roomId) ?? null;
   const [zoom, setZoom] = useState<string | null>(null);
   // Horario y días de cada sala (si no tiene, el general de la escuela)
-  const open = toMin(room?.rent_open ?? studio.rent_open);
-  const close = toMin(room?.rent_close ?? studio.rent_close);
-  const dayOk = (d: string) => {
-    if (!room?.rent_days?.length) return true;
-    const dow = new Date(`${d}T12:00:00Z`).getUTCDay() || 7;
-    return room.rent_days.includes(dow);
-  };
+  const intervalsOf = (d: string) =>
+    room ? roomIntervals(room, studio, d) : [];
+  const dayOk = (d: string) => intervalsOf(d).length > 0;
+  // La franja más larga de la semana, para ofrecer duraciones
+  const longest = room
+    ? Math.max(
+        0,
+        ...[1, 2, 3, 4, 5, 6, 7].flatMap((i) =>
+          roomIntervals(room, studio, localDate(tz, i)).map(
+            (x) => x.to - x.from,
+          ),
+        ),
+      )
+    : 0;
 
   // Recuperar la elección después de volver del enlace del email
   useEffect(() => {
@@ -102,9 +111,8 @@ export default function RoomBooking({
 
   // Si la sala no se alquila el día elegido, saltar al primer día que sí
   useEffect(() => {
-    if (!room?.rent_days?.length) return;
-    const ok = (d: string) =>
-      room.rent_days!.includes(new Date(`${d}T12:00:00Z`).getUTCDay() || 7);
+    if (!room) return;
+    const ok = (d: string) => roomIntervals(room, studio, d).length > 0;
     if (ok(day)) return;
     for (let i = 0; i < DAYS_AHEAD; i++) {
       const d = localDate(tz, i);
@@ -173,28 +181,26 @@ export default function RoomBooking({
 
   const durations = useMemo(() => {
     const list: number[] = [];
-    for (
-      let m = minMin;
-      m <= Math.max(240, minMin) && m <= close - open;
-      m += STEP
-    )
+    for (let m = minMin; m <= Math.max(240, minMin) && m <= longest; m += STEP)
       list.push(m);
     return list;
-  }, [minMin, open, close]);
+  }, [minMin, longest]);
 
   const starts = useMemo(() => {
     if (busy === null) return null;
     if (!dayOk(day)) return [];
     const soon = Date.now() + 60 * 60 * 1000;
     const list: string[] = [];
-    for (let t = open; t + minutes <= close; t += STEP) {
-      if (taken.some((b) => b.from < t + minutes && b.to > t)) continue;
-      if (new Date(localToIso(day, fromMin(t), tz)).getTime() < soon) continue;
-      list.push(fromMin(t));
-    }
-    return list;
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- dayOk depende de room y day
-  }, [busy, taken, open, close, minutes, day, tz, room]);
+    for (const iv of intervalsOf(day))
+      for (let t = iv.from; t + minutes <= iv.to; t += STEP) {
+        if (taken.some((b) => b.from < t + minutes && b.to > t)) continue;
+        if (new Date(localToIso(day, fromMin(t), tz)).getTime() < soon)
+          continue;
+        list.push(fromMin(t));
+      }
+    return [...new Set(list)].sort();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- intervalsOf depende de room
+  }, [busy, taken, minutes, day, tz, room]);
 
   const dayList = useMemo(
     () => Array.from({ length: DAYS_AHEAD }, (_, i) => localDate(tz, i)),
@@ -351,7 +357,7 @@ export default function RoomBooking({
                             ? `${String(r.size_m2).replace(".", ",")} m²`
                             : null,
                           r.capacity ? `hasta ${r.capacity} personas` : null,
-                          `${hm(r.rent_open ?? studio.rent_open)}–${hm(r.rent_close ?? studio.rent_close)}`,
+                          hoursSummary(r, studio),
                         ]
                           .filter(Boolean)
                           .join(" · ")}

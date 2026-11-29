@@ -13,7 +13,10 @@ export type RentRoom = {
   rent_open: string | null;
   rent_close: string | null;
   rent_days: number[] | null;
+  // Migración 0030: horario semanal por días
+  rent_hours: RentHours | null;
 };
+export type RentHours = { d: number[]; from: string; to: string }[];
 export type RentStudio = {
   id: string;
   name: string;
@@ -70,6 +73,7 @@ export async function loadRooms(slug: string): Promise<RentData | null> {
     rent_open: null,
     rent_close: null,
     rent_days: null,
+    rent_hours: null,
   })) as RentRoom[];
   const extra = await sb
     .from("rooms")
@@ -78,6 +82,14 @@ export async function loadRooms(slug: string): Promise<RentData | null> {
     .eq("rentable", true);
   if (!extra.error)
     for (const x of extra.data ?? [])
+      Object.assign(rooms.find((y) => y.id === x.id) ?? {}, x);
+  const hours = await sb
+    .from("rooms")
+    .select("id, rent_hours")
+    .eq("studio_id", studio.id)
+    .eq("rentable", true);
+  if (!hours.error)
+    for (const x of hours.data ?? [])
       Object.assign(rooms.find((y) => y.id === x.id) ?? {}, x);
   return {
     studio: {
@@ -100,4 +112,57 @@ export function durationLabel(min: number) {
   const h = Math.floor(min / 60);
   const m = min % 60;
   return h ? `${h} h${m ? ` ${m} min` : ""}` : `${m} min`;
+}
+
+/** Día de la semana ISO (1 = lunes … 7 = domingo) de una fecha AAAA-MM-DD. */
+export const isoDow = (d: string) =>
+  new Date(`${d}T12:00:00Z`).getUTCDay() || 7;
+
+/** Franjas en las que se alquila la sala ese día (minutos locales). */
+export function roomIntervals(
+  room: RentRoom,
+  studio: { rent_open: string; rent_close: string },
+  date: string,
+) {
+  const dow = isoDow(date);
+  if (room.rent_hours?.length)
+    return room.rent_hours
+      .filter((h) => h.d.includes(dow))
+      .map((h) => ({ from: toMin(h.from), to: toMin(h.to) }));
+  if (room.rent_days?.length && !room.rent_days.includes(dow)) return [];
+  return [
+    {
+      from: toMin(room.rent_open ?? studio.rent_open),
+      to: toMin(room.rent_close ?? studio.rent_close),
+    },
+  ];
+}
+
+const DAY_LETTERS = ["L", "M", "X", "J", "V", "S", "D"];
+/** «L, X 9:00–19:00 · M, J, V, S, D 9:00–16:00» */
+export function hoursSummary(
+  room: RentRoom,
+  studio: { rent_open: string; rent_close: string },
+) {
+  const rows = room.rent_hours?.length
+    ? room.rent_hours
+    : [
+        {
+          d: room.rent_days?.length ? room.rent_days : [1, 2, 3, 4, 5, 6, 7],
+          from: hm(room.rent_open ?? studio.rent_open),
+          to: hm(room.rent_close ?? studio.rent_close),
+        },
+      ];
+  return rows
+    .map((h) => {
+      const days =
+        h.d.length === 7
+          ? "Todos los días"
+          : [...h.d]
+              .sort()
+              .map((x) => DAY_LETTERS[x - 1])
+              .join(", ");
+      return `${days} ${h.from.replace(/^0/, "")}–${h.to.replace(/^0/, "")}`;
+    })
+    .join(" · ");
 }

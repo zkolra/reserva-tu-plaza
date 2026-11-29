@@ -4,7 +4,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { useCallback, useEffect, useState } from "react";
 import { formatPrice } from "@/lib/pricing";
 import { formatInTz, localDate, localToIso } from "@/lib/private";
-import { durationLabel, hm } from "@/lib/rooms";
+import { durationLabel, hm, type RentHours } from "@/lib/rooms";
 
 type StudioLite = {
   id: string;
@@ -26,6 +26,8 @@ type Room = {
   rent_open?: string | null;
   rent_close?: string | null;
   rent_days?: number[] | null;
+  // Migración 0030: horario semanal por días
+  rent_hours?: RentHours | null;
 };
 type Rules = {
   rent_open: string;
@@ -107,6 +109,13 @@ export default function RoomRental({
         .eq("studio_id", studio.id);
       if (!extra.error)
         for (const x of (extra.data ?? []) as Room[])
+          Object.assign(list.find((y) => y.id === x.id) ?? {}, x);
+      const hrs = await sb
+        .from("rooms")
+        .select("id, rent_hours")
+        .eq("studio_id", studio.id);
+      if (!hrs.error)
+        for (const x of (hrs.data ?? []) as Room[])
           Object.assign(list.find((y) => y.id === x.id) ?? {}, x);
       setRooms(list);
       setRules((s.data as Rules) ?? null);
@@ -420,14 +429,7 @@ function AddBooking({
           />
         </Field>
         <Field label="Hora">
-          <input
-            type="time"
-            required
-            step={900}
-            value={time}
-            onChange={(e) => setTime(e.target.value)}
-            className={`${inputCls} w-32`}
-          />
+          <TimeSelect value={time} onChange={setTime} />
         </Field>
         <Field label="Duración (min)">
           <input
@@ -627,13 +629,8 @@ function RoomRow({
   );
   const [size, setSize] = useState(room.size_m2 ? String(room.size_m2) : "");
   const [description, setDescription] = useState(room.description ?? "");
-  const [open, setOpen] = useState(room.rent_open ? hm(room.rent_open) : "");
-  const [close, setClose] = useState(
-    room.rent_close ? hm(room.rent_close) : "",
-  );
-  const [days, setDays] = useState<number[]>(
-    room.rent_days?.length ? room.rent_days : [1, 2, 3, 4, 5, 6, 7],
-  );
+  const [hours, setHours] = useState<RentHours>(room.rent_hours ?? []);
+  const hasHours = room.rent_hours !== undefined;
   const [photos, setPhotos] = useState<string[]>(room.photos ?? []);
   const [plan, setPlan] = useState<string | null>(room.plan_url ?? null);
   const [busy, setBusy] = useState(false);
@@ -644,6 +641,15 @@ function RoomRow({
   async function save(e: React.FormEvent) {
     e.preventDefault();
     setError(null);
+    const bad = hours.find((h) => !h.d.length || h.from >= h.to);
+    if (bad) {
+      setError(
+        bad.d.length
+          ? "En cada franja, la hora de inicio tiene que ser antes que la de fin."
+          : "Elige los días de cada franja.",
+      );
+      return;
+    }
     const base = {
       rentable,
       rent_price_cents: Math.round(Number(price.replace(",", ".") || 0) * 100),
@@ -657,9 +663,7 @@ function RoomRow({
           ? {
               ...base,
               size_m2: size === "" ? null : Number(size.replace(",", ".")),
-              rent_open: open || null,
-              rent_close: close || null,
-              rent_days: days.length === 7 ? null : days,
+              ...(hasHours ? { rent_hours: hours.length ? hours : null } : {}),
             }
           : base,
       )
@@ -830,57 +834,22 @@ function RoomRow({
 
           {hasExtra ? (
             <>
-              <div className="flex flex-col gap-2">
-                <span className="text-xs font-bold text-muted">
-                  Cuándo se puede alquilar esta sala
-                </span>
-                <div className="flex flex-wrap items-center gap-2">
-                  <input
-                    type="time"
-                    step={1800}
-                    value={open}
-                    onChange={(e) => setOpen(e.target.value)}
-                    aria-label="Desde"
-                    className={`${inputCls} w-32`}
-                  />
-                  <span className="text-sm">a</span>
-                  <input
-                    type="time"
-                    step={1800}
-                    value={close}
-                    onChange={(e) => setClose(e.target.value)}
-                    aria-label="Hasta"
-                    className={`${inputCls} w-32`}
-                  />
-                  <div className="flex gap-1" role="group" aria-label="Días">
-                    {WEEKDAYS.map((d, i) => {
-                      const on = days.includes(i + 1);
-                      return (
-                        <button
-                          key={d}
-                          type="button"
-                          aria-pressed={on}
-                          onClick={() =>
-                            setDays(
-                              on
-                                ? days.filter((x) => x !== i + 1)
-                                : [...days, i + 1].sort((a, b) => a - b),
-                            )
-                          }
-                          className={`h-11 w-10 rounded-xl text-sm font-bold ${on ? "bg-ink text-white" : "border border-line"}`}
-                        >
-                          {d}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-                <span className="text-xs text-muted">
-                  {open || close
-                    ? "Las horas de tus clases en esta sala se bloquean solas."
-                    : `Vacío = horario general (${rules ? `${hm(rules.rent_open)}–${hm(rules.rent_close)}` : "Horario y normas"}). Las horas de tus clases se bloquean solas.`}
-                </span>
-              </div>
+              {hasHours ? (
+                <HoursEditor
+                  value={hours}
+                  onChange={setHours}
+                  general={
+                    rules
+                      ? `${hm(rules.rent_open)}–${hm(rules.rent_close)}`
+                      : null
+                  }
+                />
+              ) : (
+                <p className="text-xs text-muted">
+                  Para el horario de alquiler por días, ejecuta la migración
+                  0030.
+                </p>
+              )}
 
               <div className="flex flex-col gap-2">
                 <span className="text-xs font-bold text-muted">
@@ -1034,24 +1003,10 @@ function RulesBox({
           precios»).
         </p>
         <Field label="Horario general: desde">
-          <input
-            type="time"
-            step={1800}
-            required
-            value={open}
-            onChange={(e) => setOpen(e.target.value)}
-            className={`${inputCls} w-32`}
-          />
+          <TimeSelect value={open} onChange={setOpen} />
         </Field>
         <Field label="hasta">
-          <input
-            type="time"
-            step={1800}
-            required
-            value={close}
-            onChange={(e) => setClose(e.target.value)}
-            className={`${inputCls} w-32`}
-          />
+          <TimeSelect value={close} onChange={setClose} />
         </Field>
         <Field label="Mínimo">
           <select
@@ -1118,6 +1073,138 @@ function RulesBox({
       </button>
       {error && <ErrorBox text={error} />}
     </form>
+  );
+}
+
+/* ── Horario semanal de una sala: franjas «días + desde–hasta» ── */
+function HoursEditor({
+  value,
+  onChange,
+  general,
+}: {
+  value: RentHours;
+  onChange: (v: RentHours) => void;
+  general: string | null;
+}) {
+  const set = (i: number, patch: Partial<RentHours[number]>) =>
+    onChange(value.map((h, k) => (k === i ? { ...h, ...patch } : h)));
+  const used = new Set(value.flatMap((h) => h.d));
+  return (
+    <div className="flex flex-col gap-2">
+      <span className="text-xs font-bold text-muted">
+        Cuándo se alquila esta sala
+      </span>
+      {value.length === 0 && (
+        <p className="rounded-xl bg-paper px-3 py-2 text-sm">
+          Todos los días con el horario general{general ? ` (${general})` : ""}.
+          Añade franjas si esta sala tiene su propio horario.
+        </p>
+      )}
+      {value.map((h, i) => (
+        <div
+          key={i}
+          className="flex flex-wrap items-center gap-2 rounded-xl border border-line p-2"
+        >
+          <div className="flex gap-1" role="group" aria-label="Días">
+            {WEEKDAYS.map((d, k) => {
+              const on = h.d.includes(k + 1);
+              return (
+                <button
+                  key={d}
+                  type="button"
+                  aria-pressed={on}
+                  onClick={() =>
+                    set(i, {
+                      d: on
+                        ? h.d.filter((x) => x !== k + 1)
+                        : [...h.d, k + 1].sort((a, b) => a - b),
+                    })
+                  }
+                  className={`h-10 w-9 rounded-lg text-sm font-bold ${on ? "bg-ink text-white" : "border border-line"}`}
+                >
+                  {d}
+                </button>
+              );
+            })}
+          </div>
+          <TimeSelect
+            value={h.from}
+            onChange={(v) => set(i, { from: v })}
+            label="Desde"
+          />
+          <span className="text-sm">a</span>
+          <TimeSelect
+            value={h.to}
+            onChange={(v) => set(i, { to: v })}
+            label="Hasta"
+          />
+          <button
+            type="button"
+            onClick={() => onChange(value.filter((_, k) => k !== i))}
+            aria-label="Quitar franja"
+            className="flex h-10 w-10 items-center justify-center rounded-lg text-muted hover:bg-accent-soft hover:text-accent-text"
+          >
+            ✕
+          </button>
+        </div>
+      ))}
+      <button
+        type="button"
+        onClick={() =>
+          onChange([
+            ...value,
+            {
+              d: value.length
+                ? [1, 2, 3, 4, 5, 6, 7].filter((x) => !used.has(x))
+                : [1, 2, 3, 4, 5, 6, 7],
+              from: "09:00",
+              to: "18:00",
+            },
+          ])
+        }
+        className="h-10 w-fit rounded-xl border border-dashed border-line px-3 text-sm font-bold"
+      >
+        + Añadir franja
+      </button>
+      <span className="text-xs text-muted">
+        Ej.: L, X de 9:00 a 19:00 y el resto de días de 9:00 a 16:00. Dos
+        franjas el mismo día también valen (mañana y tarde). Las horas de tus
+        clases en esta sala se bloquean solas.
+      </span>
+    </div>
+  );
+}
+
+const TIMES = Array.from(
+  { length: 48 },
+  (_, i) =>
+    `${String(Math.floor(i / 2)).padStart(2, "0")}:${i % 2 ? "30" : "00"}`,
+);
+
+function TimeSelect({
+  value,
+  onChange,
+  label,
+}: {
+  value: string;
+  onChange: (v: string) => void;
+  label?: string;
+}) {
+  const v = value.slice(0, 5);
+  return (
+    <select
+      value={v}
+      onChange={(e) => onChange(e.target.value)}
+      aria-label={label}
+      className={`${inputCls} w-28`}
+    >
+      {!TIMES.includes(v) && <option value={v}>{v}</option>}
+      {TIMES.map((t) => (
+        <option key={t} value={t}>
+          {t}
+        </option>
+      ))}
+    </select>
   );
 }
 
