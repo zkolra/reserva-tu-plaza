@@ -295,6 +295,9 @@ function Students({ sb, studio }: { sb: SupabaseClient; studio: Studio }) {
   const [trials, setTrials] = useState<TrialRow[]>([]);
   const [emails, setEmails] = useState<Record<string, string>>({});
   const [bothIds, setBothIds] = useState<Set<string>>(new Set());
+  const [changes, setChanges] = useState<
+    Record<string, { from: string; n: number }>
+  >({});
   const [error, setError] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
@@ -342,6 +345,27 @@ function Students({ sb, studio }: { sb: SupabaseClient; studio: Studio }) {
         .eq("status", "active")
         .eq("both_roles", true);
       setBothIds(new Set((bothRows ?? []).map((b) => b.id as string)));
+      // Cambios de clases programados (migración 0028)
+      const { data: chRows } = await sb
+        .from("memberships")
+        .select("id, next_series, change_from")
+        .eq("studio_id", studio.id)
+        .eq("status", "active")
+        .not("change_from", "is", null);
+      setChanges(
+        Object.fromEntries(
+          (
+            (chRows ?? []) as {
+              id: string;
+              next_series: string[];
+              change_from: string;
+            }[]
+          ).map((c) => [
+            c.id,
+            { from: c.change_from, n: c.next_series.length },
+          ]),
+        ),
+      );
       const { data: t } = await sb
         .from("trial_bookings")
         .select(
@@ -484,6 +508,19 @@ function Students({ sb, studio }: { sb: SupabaseClient; studio: Studio }) {
                             {hhmm(m.class_series.start_time)}
                           </div>
                         ) : null,
+                      )}
+                      {changes[r.id] && (
+                        <div className="mt-1 w-fit rounded-md bg-accent-soft px-1.5 py-0.5 text-xs font-semibold text-accent-text">
+                          Desde el{" "}
+                          {new Date(
+                            changes[r.id].from + "T12:00:00",
+                          ).toLocaleDateString("es-ES", {
+                            day: "numeric",
+                            month: "short",
+                          })}
+                          : {changes[r.id].n}{" "}
+                          {changes[r.id].n === 1 ? "clase" : "clases"}
+                        </div>
                       )}
                     </td>
                     <td className="px-3 py-3">
@@ -2060,6 +2097,82 @@ function RecoveryRulesBox({
   );
 }
 
+/** Qué pasa cuando un alumno cambia de clases a mitad de mes (migración 0028). */
+function ChangeModeBox({ sb, studio }: { sb: SupabaseClient; studio: Studio }) {
+  const [mode, setMode] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    sb.from("studios")
+      .select("change_mode")
+      .eq("id", studio.id)
+      .maybeSingle()
+      .then(({ data, error }) => {
+        if (error) setError("Falta ejecutar la migración 0028 en Supabase.");
+        else
+          setMode(
+            (data as { change_mode: string } | null)?.change_mode ?? "next",
+          );
+      });
+  }, [sb, studio.id]);
+  async function save(value: string) {
+    setMode(value);
+    setError(null);
+    const { error } = await sb
+      .from("studios")
+      .update({ change_mode: value })
+      .eq("id", studio.id);
+    if (error) setError(error.message);
+  }
+  return (
+    <fieldset className="flex flex-col gap-3 rounded-2xl bg-white p-5">
+      <legend className="sr-only">Cambios de clases a mitad de mes</legend>
+      <div>
+        <h2 className="text-base font-bold">
+          Cambios de clases a mitad de mes
+        </h2>
+        <p className="mt-1 text-sm text-muted">
+          Si el alumno quita una clase, la sigue teniendo hasta final de mes (lo
+          pagado, pagado) y paga menos desde el mes siguiente. Para cuando añade
+          una clase, elige:
+        </p>
+      </div>
+      {mode !== null &&
+        (
+          [
+            [
+              "next",
+              "Desde el mes siguiente",
+              "Su plaza en la clase nueva queda reservada; empieza a ir el día 1 y paga el nuevo precio desde entonces.",
+            ],
+            [
+              "now_extra",
+              "Empieza ya y paga la diferencia",
+              "Va desde esta semana y paga la parte que falta por las clases que quedan este mes. Aparece en «Pendientes de pago».",
+            ],
+          ] as const
+        ).map(([value, title, hint]) => (
+          <label
+            key={value}
+            className="flex cursor-pointer items-start gap-3 rounded-xl border border-line p-3"
+          >
+            <input
+              type="radio"
+              name="change-mode"
+              checked={mode === value}
+              onChange={() => save(value)}
+              className="mt-1"
+            />
+            <span>
+              <span className="block text-sm font-bold">{title}</span>
+              <span className="block text-xs text-muted">{hint}</span>
+            </span>
+          </label>
+        ))}
+      {error && <ErrorBox text={error} />}
+    </fieldset>
+  );
+}
+
 /** Modo prueba: los alumnos ven un aviso con el email de la escuela. */
 function TestModeBox({ sb, studio }: { sb: SupabaseClient; studio: Studio }) {
   const [on, setOn] = useState<boolean | null>(null);
@@ -2344,15 +2457,13 @@ function HolidaysBox({ sb, studio }: { sb: SupabaseClient; studio: Studio }) {
       setError("La fecha final no puede ser antes que la inicial.");
       return;
     }
-    const { error } = await sb
-      .from("class_cancellations")
-      .insert({
-        studio_id: studio.id,
-        series_id: null,
-        date_from: from,
-        date_to: end,
-        reason: reason.trim() || null,
-      });
+    const { error } = await sb.from("class_cancellations").insert({
+      studio_id: studio.id,
+      series_id: null,
+      date_from: from,
+      date_to: end,
+      reason: reason.trim() || null,
+    });
     if (error) setError(error.message);
     else {
       setFrom("");
@@ -2707,6 +2818,7 @@ function Settings({
       <TestModeBox sb={sb} studio={studio} />
 
       <AbonoPeriodBox sb={sb} studio={studio} />
+      <ChangeModeBox sb={sb} studio={studio} />
 
       <HolidaysBox sb={sb} studio={studio} />
 

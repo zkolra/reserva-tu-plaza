@@ -20,9 +20,28 @@ export type Quote = {
   next_cents: number;
 };
 
+/** Qué pasa si el alumno cambia sus clases (quote_change, migración 0028). */
+export type ChangeQuote = {
+  is_change: boolean;
+  change_from: string | null;
+  mode: "next" | "now_extra";
+  added: string[] | null;
+  removed: string[] | null;
+  added_now: boolean;
+  extra_cents: number;
+  extra_sessions: number;
+  next_plan_name: string | null;
+  next_cents: number;
+};
+
 export type MyMembership = {
   id: string;
+  /** Clases elegidas: si hay un cambio programado, las nuevas */
   series: string[];
+  /** Clases a las que va ahora */
+  current: string[];
+  /** Fecha desde la que valen las clases nuevas (cambio programado) */
+  changeFrom: string | null;
   role: DanceRole;
   autoRenew: boolean;
   endsOn: string | null;
@@ -52,13 +71,17 @@ export function useAccount(cfg: SupabaseConfig, studioId: string) {
     sb.rpc("enrollment_due", { p_studio: studioId }).then(({ data, error }) => {
       setEnrollmentDue(error ? null : Boolean(data));
     });
-    sb.rpc("trial_available", { p_studio: studioId }).then(({ data, error }) => {
-      setTrialAvailable(error ? null : Boolean(data));
-    });
+    sb.rpc("trial_available", { p_studio: studioId }).then(
+      ({ data, error }) => {
+        setTrialAvailable(error ? null : Boolean(data));
+      },
+    );
     const { data: who } = await sb.auth.getUser();
     const { data } = await sb
       .from("memberships")
-      .select("id, auto_renew, ends_on, payment_method, membership_series(series_id, role)")
+      .select(
+        "id, auto_renew, ends_on, payment_method, membership_series(series_id, role)",
+      )
       .eq("studio_id", studioId)
       .eq("user_id", who.user?.id ?? "")
       .eq("status", "active")
@@ -67,14 +90,37 @@ export function useAccount(cfg: SupabaseConfig, studioId: string) {
       setMine(null);
       return;
     }
-    const rows = (data.membership_series ?? []) as { series_id: string; role: DanceRole }[];
+    const rows = (data.membership_series ?? []) as {
+      series_id: string;
+      role: DanceRole;
+    }[];
     const withRole = rows.find((r) => r.role !== "none");
     // «Ambos» (migración 0026); si no existe aún, false
-    const b = await sb.from("memberships").select("both_roles").eq("id", data.id).maybeSingle();
+    const b = await sb
+      .from("memberships")
+      .select("both_roles")
+      .eq("id", data.id)
+      .maybeSingle();
+    // Cambio programado (migración 0028); si no existe aún, no hay
+    const c = await sb
+      .from("memberships")
+      .select("next_series, change_from")
+      .eq("id", data.id)
+      .maybeSingle();
+    const pending = c.error
+      ? null
+      : (c.data as {
+          next_series: string[] | null;
+          change_from: string | null;
+        } | null);
+    const current = rows.map((r) => r.series_id);
     setMine({
-      both: !b.error && !!(b.data as { both_roles?: boolean } | null)?.both_roles,
+      both:
+        !b.error && !!(b.data as { both_roles?: boolean } | null)?.both_roles,
       id: data.id,
-      series: rows.map((r) => r.series_id),
+      current,
+      series: pending?.next_series ?? current,
+      changeFrom: pending?.next_series ? pending.change_from : null,
       role: withRole?.role ?? "follower",
       autoRenew: data.auto_renew,
       endsOn: data.ends_on,
@@ -92,7 +138,11 @@ export function useAccount(cfg: SupabaseConfig, studioId: string) {
       setReady(true);
       // Quitar el token del enlace del email de la barra de direcciones
       if (window.location.hash.includes("access_token")) {
-        window.history.replaceState(null, "", window.location.pathname + window.location.search);
+        window.history.replaceState(
+          null,
+          "",
+          window.location.pathname + window.location.search,
+        );
       }
     });
     const { data: sub } = sb.auth.onAuthStateChange((_event, session) => {
@@ -113,11 +163,19 @@ export function useAccount(cfg: SupabaseConfig, studioId: string) {
   async function sendLink(address: string) {
     if (!sb) return "La base de datos no está conectada.";
     const redirect = window.location.href.split("#")[0];
-    const { error } = await sb.auth.signInWithOtp({ email: address, options: { emailRedirectTo: redirect } });
+    const { error } = await sb.auth.signInWithOtp({
+      email: address,
+      options: { emailRedirectTo: redirect },
+    });
     return error ? error.message : null;
   }
 
-  async function save(seriesIds: string[], role: DanceRole, autoRenew: boolean, start: string | null = null) {
+  async function save(
+    seriesIds: string[],
+    role: DanceRole,
+    autoRenew: boolean,
+    start: string | null = null,
+  ) {
     if (!sb) return "La base de datos no está conectada.";
     const { error } = await sb.rpc("create_membership", {
       p_studio: studioId,
@@ -132,7 +190,10 @@ export function useAccount(cfg: SupabaseConfig, studioId: string) {
   }
 
   /** Reserva la clase de prueba; devuelve la fecha (AAAA-MM-DD) o un error. */
-  async function bookTrial(seriesId: string, role: DanceRole): Promise<{ date?: string; error?: string }> {
+  async function bookTrial(
+    seriesId: string,
+    role: DanceRole,
+  ): Promise<{ date?: string; error?: string }> {
     if (!sb) return { error: "La base de datos no está conectada." };
     const { data, error } = await sb.rpc("book_trial", {
       p_studio: studioId,
@@ -144,6 +205,20 @@ export function useAccount(cfg: SupabaseConfig, studioId: string) {
     return { date: data as string };
   }
 
+  /** Cómo quedaría el cambio de clases; null si la migración 0028 aún no está. */
+  const quoteChange = useCallback(
+    async (seriesIds: string[]): Promise<ChangeQuote | null> => {
+      if (!sb) return null;
+      const { data, error } = await sb.rpc("quote_change", {
+        p_studio: studioId,
+        p_series: seriesIds,
+      });
+      if (error) return null;
+      return ((Array.isArray(data) ? data[0] : data) as ChangeQuote) ?? null;
+    },
+    [sb, studioId],
+  );
+
   async function signOut() {
     await sb?.auth.signOut();
   }
@@ -152,7 +227,11 @@ export function useAccount(cfg: SupabaseConfig, studioId: string) {
   const quote = useCallback(
     async (seriesIds: string[], start: string | null) => {
       if (!sb || seriesIds.length === 0) return null;
-      const { data, error } = await sb.rpc("quote_membership", { p_studio: studioId, p_series: seriesIds, p_start: start });
+      const { data, error } = await sb.rpc("quote_membership", {
+        p_studio: studioId,
+        p_series: seriesIds,
+        p_start: start,
+      });
       if (error || !data) return null;
       return (Array.isArray(data) ? data[0] : data) as Quote;
     },
@@ -164,5 +243,19 @@ export function useAccount(cfg: SupabaseConfig, studioId: string) {
     await sb.rpc("set_my_both_roles", { p_studio: studioId, p_both: value });
   }
 
-  return { enabled: !!sb, ready, email, mine, enrollmentDue, trialAvailable, sendLink, save, bookTrial, signOut, quote, setBoth };
+  return {
+    enabled: !!sb,
+    ready,
+    email,
+    mine,
+    enrollmentDue,
+    trialAvailable,
+    sendLink,
+    save,
+    bookTrial,
+    signOut,
+    quote,
+    quoteChange,
+    setBoth,
+  };
 }

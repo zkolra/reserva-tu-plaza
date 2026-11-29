@@ -11,7 +11,12 @@ import {
   tierFor,
 } from "@/lib/pricing";
 import type { ClassSeries, DanceRole, StudioData } from "@/lib/types";
-import { useAccount, type Quote, type SupabaseConfig } from "@/lib/useAccount";
+import {
+  useAccount,
+  type ChangeQuote,
+  type Quote,
+  type SupabaseConfig,
+} from "@/lib/useAccount";
 
 const DAY_NAMES = [
   "Lunes",
@@ -60,7 +65,8 @@ export default function ClassSelector({
   const rolesOn = modules.roles !== false && series.some((s) => s.uses_roles);
   const rooms = data.rooms ?? [];
   const showRooms = rooms.length > 1;
-  const roomName = (x: ClassSeries) => rooms.find((r) => r.id === x.room_id)?.name ?? "";
+  const roomName = (x: ClassSeries) =>
+    rooms.find((r) => r.id === x.room_id)?.name ?? "";
   const [role, setRole] = useState<DanceRole>("follower");
   // «Ambos»: baila los dos roles; la plaza cuenta en el preferido (role)
   const [both, setBoth] = useState(false);
@@ -91,11 +97,37 @@ export default function ClassSelector({
     };
   }, [quoteFn, selectedKey, purpose]);
   const startsNext = !!quote?.offer_next && startNext;
-  const partial = !!quote && quote.sessions_total !== null && quote.first_cents !== quote.monthly_cents;
-  const payNow = quote ? (startsNext ? quote.next_cents : quote.first_cents) : null;
+  // Cambio de clases con abono en curso: desde cuándo vale y si hay que pagar diferencia
+  const [change, setChange] = useState<ChangeQuote | null>(null);
+  const [savedChange, setSavedChange] = useState<ChangeQuote | null>(null);
+  const quoteChangeFn = account.quoteChange;
+  const hasMine = !!account.mine;
+  useEffect(() => {
+    let live = true;
+    if (!hasMine || !selectedKey) {
+      setChange(null);
+      return;
+    }
+    quoteChangeFn(selectedKey.split(",")).then((q) => live && setChange(q));
+    return () => {
+      live = false;
+    };
+  }, [quoteChangeFn, selectedKey, hasMine]);
+  const partial =
+    !!quote &&
+    quote.sessions_total !== null &&
+    quote.first_cents !== quote.monthly_cents;
+  const payNow = quote
+    ? startsNext
+      ? quote.next_cents
+      : quote.first_cents
+    : null;
   const dayMonth = (iso: string) =>
-    new Date(iso + "T12:00:00").toLocaleDateString("es-ES", { day: "numeric", month: "long" });
-  const mineIds = account.mine?.series ?? [];
+    new Date(iso + "T12:00:00").toLocaleDateString("es-ES", {
+      day: "numeric",
+      month: "long",
+    });
+  const mineIds = account.mine?.current ?? [];
   const storeKey = `rtp:${studio.slug}:pending`;
 
   // Selección pendiente (p. ej. al volver del enlace del email): se recupera una vez
@@ -191,7 +223,13 @@ export default function ClassSelector({
       router.refresh();
       return;
     }
-    const err = await account.save(selected, role, effectiveAuto, startsNext && quote ? quote.next_start : null);
+    const pendingChange = change?.is_change && classesChanged ? change : null;
+    const err = await account.save(
+      selected,
+      role,
+      effectiveAuto,
+      startsNext && quote ? quote.next_start : null,
+    );
     if (!err && allowBoth) await account.setBoth(both);
     setBusy(false);
     if (err) {
@@ -201,6 +239,7 @@ export default function ClassSelector({
     try {
       localStorage.removeItem(storeKey);
     } catch {}
+    setSavedChange(pendingChange);
     setStep("done");
     router.refresh();
   }
@@ -225,6 +264,10 @@ export default function ClassSelector({
     account.mine.autoRenew !== effectiveAuto ||
     account.mine.series.length !== selected.length ||
     selected.some((id) => !account.mine?.series.includes(id));
+  const classesChanged =
+    !!account.mine &&
+    (account.mine.series.length !== selected.length ||
+      selected.some((id) => !account.mine?.series.includes(id)));
 
   const days = useMemo(
     () => [...new Set(series.map((s) => s.weekday))].sort((a, b) => a - b),
@@ -278,89 +321,77 @@ export default function ClassSelector({
 
   // Una tarjeta de clase (en una misma hora puede haber varias, p. ej. en salas distintas)
   const renderCard = (s: ClassSeries) => {
-                    const a = availability[s.id];
-                    const free = freeSpots(s, a, role);
-                    const isSel = selected.includes(s.id);
-                    const meta = [s.level, s.teachers, showRooms ? roomName(s) : null]
-                      .filter(Boolean)
-                      .join(" · ");
+    const a = availability[s.id];
+    const free = freeSpots(s, a, role);
+    const isSel = selected.includes(s.id);
+    const meta = [s.level, s.teachers, showRooms ? roomName(s) : null]
+      .filter(Boolean)
+      .join(" · ");
 
-                    if (isSel) {
-                      return (
-                        <button
-                          key={s.id}
-                          type="button"
-                          aria-pressed="true"
-                          onClick={() => toggle(s)}
-                          className="flex sm:min-h-[118px] flex-col gap-1 rounded-2xl border-2 border-ink bg-ink p-3 text-left text-white"
-                        >
-                          <span className="text-xs font-bold text-accent-soft">
-                            ✓ Elegida
-                          </span>
-                          <span className="text-sm font-bold">{s.name}</span>
-                          <span className="text-xs text-white/75">{meta}</span>
-                          <span className="text-xs text-white/75">
-                            Toca para quitar
-                          </span>
-                        </button>
-                      );
-                    }
+    if (isSel) {
+      return (
+        <button
+          key={s.id}
+          type="button"
+          aria-pressed="true"
+          onClick={() => toggle(s)}
+          className="flex sm:min-h-[118px] flex-col gap-1 rounded-2xl border-2 border-ink bg-ink p-3 text-left text-white"
+        >
+          <span className="text-xs font-bold text-accent-soft">✓ Elegida</span>
+          <span className="text-sm font-bold">{s.name}</span>
+          <span className="text-xs text-white/75">{meta}</span>
+          <span className="text-xs text-white/75">Toca para quitar</span>
+        </button>
+      );
+    }
 
-                    if (free <= 0 && !isMine(s.id)) {
-                      return (
-                        <button
-                          key={s.id}
-                          type="button"
-                          disabled
-                          className="flex sm:min-h-[118px] flex-col gap-1 rounded-2xl border border-line bg-paper p-3 text-left text-muted"
-                        >
-                          <span className="text-sm font-bold">{s.name}</span>
-                          <span className="text-xs">{meta}</span>
-                          <span className="mt-0.5 flex items-center gap-1.5 text-xs font-bold">
-                            <Dot color="bg-full" />
-                            {s.uses_roles && rolesOn
-                              ? `Completo para ${roleWord}`
-                              : "Completo"}
-                          </span>
-                          {modules.waitlist !== false && (
-                            <span className="text-[11px] underline">
-                              Lista de espera
-                            </span>
-                          )}
-                        </button>
-                      );
-                    }
+    if (free <= 0 && !isMine(s.id)) {
+      return (
+        <button
+          key={s.id}
+          type="button"
+          disabled
+          className="flex sm:min-h-[118px] flex-col gap-1 rounded-2xl border border-line bg-paper p-3 text-left text-muted"
+        >
+          <span className="text-sm font-bold">{s.name}</span>
+          <span className="text-xs">{meta}</span>
+          <span className="mt-0.5 flex items-center gap-1.5 text-xs font-bold">
+            <Dot color="bg-full" />
+            {s.uses_roles && rolesOn ? `Completo para ${roleWord}` : "Completo"}
+          </span>
+          {modules.waitlist !== false && (
+            <span className="text-[11px] underline">Lista de espera</span>
+          )}
+        </button>
+      );
+    }
 
-                    const other = otherRoleSpots(s, a, role);
-                    return (
-                      <button
-                        key={s.id}
-                        type="button"
-                        aria-pressed="false"
-                        onClick={() => toggle(s)}
-                        className="flex sm:min-h-[118px] flex-col gap-1 rounded-2xl border border-line bg-white p-3 text-left hover:border-ink"
-                      >
-                        <span className="text-sm font-bold">{s.name}</span>
-                        <span className="text-xs text-muted">{meta}</span>
-                        <span
-                          className={`mt-0.5 flex items-center gap-1.5 text-xs font-bold ${free <= 2 ? "text-few-text" : "text-ok-text"}`}
-                        >
-                          <Dot color={free <= 2 ? "bg-few" : "bg-ok"} />
-                          {isMine(s.id)
-                            ? "Tu plaza está reservada"
-                            : spotsText(free)}
-                          {!isMine(s.id) && s.uses_roles && rolesOn
-                            ? ` (${roleWord})`
-                            : ""}
-                        </span>
-                        {s.uses_roles && rolesOn && (
-                          <span className="text-[11px] text-muted">
-                            {role === "follower" ? "Leaders" : "Followers"}:{" "}
-                            {other > 0 ? `${other} libres` : "completo"}
-                          </span>
-                        )}
-                      </button>
-                    );
+    const other = otherRoleSpots(s, a, role);
+    return (
+      <button
+        key={s.id}
+        type="button"
+        aria-pressed="false"
+        onClick={() => toggle(s)}
+        className="flex sm:min-h-[118px] flex-col gap-1 rounded-2xl border border-line bg-white p-3 text-left hover:border-ink"
+      >
+        <span className="text-sm font-bold">{s.name}</span>
+        <span className="text-xs text-muted">{meta}</span>
+        <span
+          className={`mt-0.5 flex items-center gap-1.5 text-xs font-bold ${free <= 2 ? "text-few-text" : "text-ok-text"}`}
+        >
+          <Dot color={free <= 2 ? "bg-few" : "bg-ok"} />
+          {isMine(s.id) ? "Tu plaza está reservada" : spotsText(free)}
+          {!isMine(s.id) && s.uses_roles && rolesOn ? ` (${roleWord})` : ""}
+        </span>
+        {s.uses_roles && rolesOn && (
+          <span className="text-[11px] text-muted">
+            {role === "follower" ? "Leaders" : "Followers"}:{" "}
+            {other > 0 ? `${other} libres` : "completo"}
+          </span>
+        )}
+      </button>
+    );
   };
 
   return (
@@ -375,20 +406,43 @@ export default function ClassSelector({
       </p>
 
       {(data.cancellations ?? []).length > 0 && (
-        <ul className="mt-4 flex max-w-2xl flex-col gap-1.5" aria-label="Avisos">
+        <ul
+          className="mt-4 flex max-w-2xl flex-col gap-1.5"
+          aria-label="Avisos"
+        >
           {(data.cancellations ?? []).slice(0, 5).map((c, i) => {
             const fmt = (iso: string) => {
               const [y, m, d] = iso.split("-").map(Number);
-              return new Date(Date.UTC(y, m - 1, d, 12)).toLocaleDateString("es-ES", { weekday: "long", day: "numeric", month: "long", timeZone: "UTC" });
+              return new Date(Date.UTC(y, m - 1, d, 12)).toLocaleDateString(
+                "es-ES",
+                {
+                  weekday: "long",
+                  day: "numeric",
+                  month: "long",
+                  timeZone: "UTC",
+                },
+              );
             };
-            const cls = c.series_id ? data.series.find((x) => x.id === c.series_id) : null;
+            const cls = c.series_id
+              ? data.series.find((x) => x.id === c.series_id)
+              : null;
             if (c.series_id && !cls) return null;
             return (
-              <li key={i} className="rounded-xl border border-line bg-white px-3 py-2 text-sm">
-                <b>{cls ? `${cls.name} ${cls.start_time.slice(0, 5)}: cancelada` : `Sin clases${c.reason ? ` · ${c.reason}` : ""}`}</b>
+              <li
+                key={i}
+                className="rounded-xl border border-line bg-white px-3 py-2 text-sm"
+              >
+                <b>
+                  {cls
+                    ? `${cls.name} ${cls.start_time.slice(0, 5)}: cancelada`
+                    : `Sin clases${c.reason ? ` · ${c.reason}` : ""}`}
+                </b>
                 <span className="text-muted">
                   {" "}
-                  · {c.date_from === c.date_to ? fmt(c.date_from) : `del ${fmt(c.date_from)} al ${fmt(c.date_to)}`}
+                  ·{" "}
+                  {c.date_from === c.date_to
+                    ? fmt(c.date_from)
+                    : `del ${fmt(c.date_from)} al ${fmt(c.date_to)}`}
                   {cls && c.reason ? ` · ${c.reason}` : ""}
                 </span>
               </li>
@@ -433,7 +487,13 @@ export default function ClassSelector({
             aria-label="Rol de baile"
           >
             <span className="text-sm font-bold">Bailo como:</span>
-            {(["follower", "leader", ...(allowBoth ? (["both"] as const) : [])] as const).map((r) => {
+            {(
+              [
+                "follower",
+                "leader",
+                ...(allowBoth ? (["both"] as const) : []),
+              ] as const
+            ).map((r) => {
               const on = r === "both" ? both : !both && role === r;
               return (
                 <button
@@ -448,17 +508,27 @@ export default function ClassSelector({
                     }
                   }}
                   className={`h-11 rounded-xl px-4 text-sm font-bold ${
-                    on ? "bg-ink text-white" : "border border-line bg-white text-ink"
+                    on
+                      ? "bg-ink text-white"
+                      : "border border-line bg-white text-ink"
                   }`}
                 >
-                  {r === "follower" ? "Follower" : r === "leader" ? "Leader" : "Ambos"}
+                  {r === "follower"
+                    ? "Follower"
+                    : r === "leader"
+                      ? "Leader"
+                      : "Ambos"}
                 </button>
               );
             })}
           </div>
         )}
         {rolesOn && both && (
-          <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Rol preferido">
+          <div
+            className="flex flex-wrap items-center gap-2"
+            role="group"
+            aria-label="Rol preferido"
+          >
             <span className="text-sm text-muted">Prefiero:</span>
             {(["leader", "follower"] as const).map((r) => (
               <button
@@ -467,13 +537,18 @@ export default function ClassSelector({
                 aria-pressed={role === r}
                 onClick={() => setRole(r)}
                 className={`h-9 rounded-lg px-3 text-sm font-bold ${
-                  role === r ? "bg-accent text-on-accent" : "border border-line bg-white"
+                  role === r
+                    ? "bg-accent text-on-accent"
+                    : "border border-line bg-white"
                 }`}
               >
                 {r === "leader" ? "Leader" : "Follower"}
               </button>
             ))}
-            <span className="w-full text-xs text-muted">Tu plaza cuenta como {role === "leader" ? "leader" : "follower"}; si falta pareja, el profe puede pedirte el otro rol.</span>
+            <span className="w-full text-xs text-muted">
+              Tu plaza cuenta como {role === "leader" ? "leader" : "follower"};
+              si falta pareja, el profe puede pedirte el otro rol.
+            </span>
           </div>
         )}
         <div className="flex flex-wrap gap-4 text-sm text-muted">
@@ -486,9 +561,15 @@ export default function ClassSelector({
       <div className="mt-6 flex flex-wrap items-start gap-6">
         {/* ── Móvil: pestañas de días + lista ── */}
         <section aria-label="Horario" className="w-full min-w-0 sm:hidden">
-          <div className="-mx-4 flex gap-2 overflow-x-auto px-4 pb-2" role="tablist" aria-label="Día">
+          <div
+            className="-mx-4 flex gap-2 overflow-x-auto px-4 pb-2"
+            role="tablist"
+            aria-label="Día"
+          >
             {days.map((d) => {
-              const count = series.filter((x) => x.weekday === d && selected.includes(x.id)).length;
+              const count = series.filter(
+                (x) => x.weekday === d && selected.includes(x.id),
+              ).length;
               const on = d === shownDay;
               return (
                 <button
@@ -498,7 +579,9 @@ export default function ClassSelector({
                   aria-selected={on}
                   onClick={() => setMobileDay(d)}
                   className={`relative flex h-12 shrink-0 flex-col items-center justify-center rounded-xl px-4 text-sm font-bold ${
-                    on ? "bg-ink text-white" : "border border-line bg-white text-ink"
+                    on
+                      ? "bg-ink text-white"
+                      : "border border-line bg-white text-ink"
                   }`}
                 >
                   {(DAY_NAMES.at(d - 1) ?? "").slice(0, 3)}
@@ -513,13 +596,23 @@ export default function ClassSelector({
           </div>
           <div className="mt-3 flex flex-col gap-4">
             {times
-              .filter((t) => series.some((x) => x.weekday === shownDay && hhmm(x.start_time) === t))
+              .filter((t) =>
+                series.some(
+                  (x) => x.weekday === shownDay && hhmm(x.start_time) === t,
+                ),
+              )
               .map((t) => (
                 <div key={t} className="flex flex-col gap-2">
                   <div className="text-sm font-bold text-muted">{t}</div>
                   {series
-                    .filter((x) => x.weekday === shownDay && hhmm(x.start_time) === t)
-                    .sort((a, b) => roomName(a).localeCompare(roomName(b)) || a.name.localeCompare(b.name))
+                    .filter(
+                      (x) => x.weekday === shownDay && hhmm(x.start_time) === t,
+                    )
+                    .sort(
+                      (a, b) =>
+                        roomName(a).localeCompare(roomName(b)) ||
+                        a.name.localeCompare(b.name),
+                    )
                     .map(renderCard)}
                 </div>
               ))}
@@ -557,10 +650,21 @@ export default function ClassSelector({
                   <div className="pt-3 text-sm font-bold">{t}</div>
                   {days.map((d) => {
                     const list = series
-                      .filter((x) => x.weekday === d && hhmm(x.start_time) === t)
-                      .sort((a, b) => roomName(a).localeCompare(roomName(b)) || a.name.localeCompare(b.name));
+                      .filter(
+                        (x) => x.weekday === d && hhmm(x.start_time) === t,
+                      )
+                      .sort(
+                        (a, b) =>
+                          roomName(a).localeCompare(roomName(b)) ||
+                          a.name.localeCompare(b.name),
+                      );
                     if (list.length === 0)
-                      return <div key={d} className="min-h-[118px] rounded-2xl border border-dashed border-line" />;
+                      return (
+                        <div
+                          key={d}
+                          className="min-h-[118px] rounded-2xl border border-dashed border-line"
+                        />
+                      );
                     return (
                       <div key={d} className="flex flex-col gap-2">
                         {list.map(renderCard)}
@@ -789,8 +893,8 @@ export default function ClassSelector({
                   : isFullPass(tier)
                     ? `Full pass · ${n} ${n === 1 ? "clase" : "clases"}`
                     : n === 1
-                    ? "1 clase por semana"
-                    : `${n} clases por semana`}
+                      ? "1 clase por semana"
+                      : `${n} clases por semana`}
               </span>
               <span className="font-display text-3xl font-bold">
                 {formatPrice(tier?.plan.price_cents ?? 0, studio.currency)}
@@ -798,47 +902,66 @@ export default function ClassSelector({
             </div>
             <div className="-mt-3 text-right text-xs text-muted">al mes</div>
 
-            {n > 0 && quote && !account.mine && (partial || quote.offer_next) && (
-              <div className="flex flex-col gap-2 border-t border-line pt-3 text-sm">
-                {quote.offer_next ? (
-                  <fieldset className="flex flex-col gap-2">
-                    <legend className="mb-1 font-bold">¿Cuándo empiezas?</legend>
-                    {(
-                      [
+            {n > 0 &&
+              quote &&
+              !account.mine &&
+              (partial || quote.offer_next) && (
+                <div className="flex flex-col gap-2 border-t border-line pt-3 text-sm">
+                  {quote.offer_next ? (
+                    <fieldset className="flex flex-col gap-2">
+                      <legend className="mb-1 font-bold">
+                        ¿Cuándo empiezas?
+                      </legend>
+                      {(
                         [
-                          false,
-                          "Empezar ya",
-                          `${quote.sessions_left} ${quote.sessions_left === 1 ? "clase" : "clases"} hasta el ${dayMonth(quote.period_end)} · ${formatPrice(quote.first_cents, studio.currency)}`,
-                        ],
-                        [true, `Empezar el ${dayMonth(quote.next_start)}`, `Mes completo · ${formatPrice(quote.next_cents, studio.currency)}`],
-                      ] as const
-                    ).map(([next, label, hint]) => (
-                      <label
-                        key={label}
-                        className={`flex cursor-pointer gap-2 rounded-xl border p-3 ${startNext === next ? "border-2 border-ink" : "border-line"}`}
-                      >
-                        <input type="radio" name="start" checked={startNext === next} onChange={() => setStartNext(next)} className="mt-1 h-4 w-4" />
-                        <span>
-                          <b className="block">{label}</b>
-                          <span className="text-xs text-muted">{hint}</span>
-                        </span>
-                      </label>
-                    ))}
-                  </fieldset>
-                ) : (
-                  <div className="rounded-xl bg-paper px-3 py-2.5">
-                    <div className="flex items-baseline justify-between gap-2">
-                      <b>Este mes empiezas a mitad</b>
-                      <b className="text-base">{formatPrice(quote.first_cents, studio.currency)}</b>
+                          [
+                            false,
+                            "Empezar ya",
+                            `${quote.sessions_left} ${quote.sessions_left === 1 ? "clase" : "clases"} hasta el ${dayMonth(quote.period_end)} · ${formatPrice(quote.first_cents, studio.currency)}`,
+                          ],
+                          [
+                            true,
+                            `Empezar el ${dayMonth(quote.next_start)}`,
+                            `Mes completo · ${formatPrice(quote.next_cents, studio.currency)}`,
+                          ],
+                        ] as const
+                      ).map(([next, label, hint]) => (
+                        <label
+                          key={label}
+                          className={`flex cursor-pointer gap-2 rounded-xl border p-3 ${startNext === next ? "border-2 border-ink" : "border-line"}`}
+                        >
+                          <input
+                            type="radio"
+                            name="start"
+                            checked={startNext === next}
+                            onChange={() => setStartNext(next)}
+                            className="mt-1 h-4 w-4"
+                          />
+                          <span>
+                            <b className="block">{label}</b>
+                            <span className="text-xs text-muted">{hint}</span>
+                          </span>
+                        </label>
+                      ))}
+                    </fieldset>
+                  ) : (
+                    <div className="rounded-xl bg-paper px-3 py-2.5">
+                      <div className="flex items-baseline justify-between gap-2">
+                        <b>Este mes empiezas a mitad</b>
+                        <b className="text-base">
+                          {formatPrice(quote.first_cents, studio.currency)}
+                        </b>
+                      </div>
+                      <p className="text-xs text-muted">
+                        Quedan {quote.sessions_left} de {quote.sessions_total}{" "}
+                        clases hasta el {dayMonth(quote.period_end)}. Desde el{" "}
+                        {dayMonth(quote.next_start)}:{" "}
+                        {formatPrice(quote.next_cents, studio.currency)} al mes.
+                      </p>
                     </div>
-                    <p className="text-xs text-muted">
-                      Quedan {quote.sessions_left} de {quote.sessions_total} clases hasta el {dayMonth(quote.period_end)}. Desde el{" "}
-                      {dayMonth(quote.next_start)}: {formatPrice(quote.next_cents, studio.currency)} al mes.
-                    </p>
-                  </div>
-                )}
-              </div>
-            )}
+                  )}
+                </div>
+              )}
 
             {n > 0 && studio.enrollment_fee_cents > 0 && (
               <div className="flex flex-col gap-2 border-t border-line pt-3">
@@ -954,8 +1077,12 @@ export default function ClassSelector({
                   Para cambiar de clases antes, habla con la escuela.
                 </p>
                 <p>
-                  Cómo quieres pagar después (con tarjeta cada mes o en la escuela) lo eliges en{" "}
-                  <a href={`/${studio.slug}/cuenta`} className="font-bold underline">
+                  Cómo quieres pagar después (con tarjeta cada mes o en la
+                  escuela) lo eliges en{" "}
+                  <a
+                    href={`/${studio.slug}/cuenta`}
+                    className="font-bold underline"
+                  >
                     Mi cuenta
                   </a>
                   .
@@ -963,18 +1090,45 @@ export default function ClassSelector({
               </div>
             ) : null}
 
-            {account.mine && !account.mine.paidAtSchool && !changed && step !== "done" && (
-              <p className="rounded-xl bg-paper px-3 py-2.5 text-sm">
-                {account.mine.autoRenew
-                  ? "Tu abono se renueva automáticamente cada mes."
-                  : `Tu abono es válido hasta el ${account.mine.endsOn ? new Date(account.mine.endsOn).toLocaleDateString("es-ES", { day: "numeric", month: "long" }) : "final del mes"}.`}
-              </p>
-            )}
+            {account.mine &&
+              !account.mine.paidAtSchool &&
+              changed &&
+              classesChanged &&
+              change?.is_change &&
+              change.change_from && (
+                <ChangeNotice change={change} currency={studio.currency} />
+              )}
+
+            {account.mine &&
+              !account.mine.paidAtSchool &&
+              !changed &&
+              step !== "done" &&
+              account.mine.changeFrom && (
+                <p className="rounded-xl bg-paper px-3 py-2.5 text-sm">
+                  <b>Cambio programado:</b> desde el{" "}
+                  {dayMonth(account.mine.changeFrom)} vas a las clases marcadas.
+                  Hasta entonces sigues con las de ahora.
+                </p>
+              )}
+
+            {account.mine &&
+              !account.mine.paidAtSchool &&
+              !changed &&
+              step !== "done" && (
+                <p className="rounded-xl bg-paper px-3 py-2.5 text-sm">
+                  {account.mine.autoRenew
+                    ? "Tu abono se renueva automáticamente cada mes."
+                    : `Tu abono es válido hasta el ${account.mine.endsOn ? new Date(account.mine.endsOn).toLocaleDateString("es-ES", { day: "numeric", month: "long" }) : "final del mes"}.`}
+                </p>
+              )}
 
             {step === "done" && !changed ? (
               <div className="rounded-xl bg-ok-soft px-3 py-3 text-sm font-semibold text-ok-text">
-                ¡Listo! Tu abono está guardado. Puedes volver aquí cuando
-                quieras para cambiar de clases.
+                {savedChange?.change_from
+                  ? savedChange.added_now
+                    ? `¡Listo! Las clases nuevas empiezan ya. Desde el ${dayMonth(savedChange.change_from)} tu abono queda con las clases marcadas.`
+                    : `¡Listo! Tus cambios empiezan el ${dayMonth(savedChange.change_from)}. Hasta entonces sigues con tus clases de ahora.`
+                  : "¡Listo! Tu abono está guardado. Puedes volver aquí cuando quieras para cambiar de clases."}
               </div>
             ) : step === "email" ? (
               <form onSubmit={onSendLink} className="flex flex-col gap-2">
@@ -1070,18 +1224,79 @@ export default function ClassSelector({
                 {tier && (
                   <span className="text-muted">
                     {" "}
-                    · {formatPrice(payNow ?? tier.plan.price_cents, studio.currency)}
-                    {payNow !== null && quote && payNow !== quote.monthly_cents ? " este mes" : "/mes"}
+                    ·{" "}
+                    {formatPrice(
+                      payNow ?? tier.plan.price_cents,
+                      studio.currency,
+                    )}
+                    {payNow !== null && quote && payNow !== quote.monthly_cents
+                      ? " este mes"
+                      : "/mes"}
                   </span>
                 )}
               </span>
-              <a href="#mi-abono" className="flex h-11 items-center rounded-xl bg-accent px-4 text-sm font-bold text-on-accent">
+              <a
+                href="#mi-abono"
+                className="flex h-11 items-center rounded-xl bg-accent px-4 text-sm font-bold text-on-accent"
+              >
                 Ver mi abono ↓
               </a>
             </div>
           </div>
         )}
       </div>
+    </div>
+  );
+}
+
+/** Qué pasa al cambiar de clases con el abono en curso (reglas de la escuela). */
+function ChangeNotice({
+  change,
+  currency,
+}: {
+  change: ChangeQuote;
+  currency: string;
+}) {
+  const dm = (iso: string) =>
+    new Date(iso + "T12:00:00").toLocaleDateString("es-ES", {
+      day: "numeric",
+      month: "long",
+    });
+  const from = dm(change.change_from!);
+  const lastDay = (() => {
+    const d = new Date(change.change_from! + "T12:00:00Z");
+    d.setUTCDate(d.getUTCDate() - 1);
+    return dm(d.toISOString().slice(0, 10));
+  })();
+  const removed = (change.removed?.length ?? 0) > 0;
+  return (
+    <div className="flex flex-col gap-1.5 rounded-xl bg-accent-soft px-3 py-3 text-sm leading-relaxed">
+      {change.added_now ? (
+        <p>
+          <b>Las clases nuevas empiezan ya.</b>{" "}
+          {change.extra_cents > 0
+            ? `Por ${change.extra_sessions === 1 ? "la clase que queda" : `las ${change.extra_sessions} clases que quedan`} este mes pagas ${formatPrice(change.extra_cents, currency)} (en la escuela).`
+            : "Este mes no pagas nada más."}
+          {removed
+            ? ` Las que quitas siguen siendo tuyas hasta el ${lastDay}.`
+            : ""}
+        </p>
+      ) : (
+        <p>
+          <b>Tus cambios empiezan el {from}.</b> Hasta el {lastDay} sigues con
+          tus clases de ahora
+          {(change.added?.length ?? 0) > 0
+            ? "; tu plaza en las nuevas queda reservada desde ya"
+            : ""}
+          .
+        </p>
+      )}
+      {change.next_plan_name && (
+        <p className="text-muted">
+          Desde el {from}: {change.next_plan_name} ·{" "}
+          {formatPrice(change.next_cents, currency)} al mes.
+        </p>
+      )}
     </div>
   );
 }
