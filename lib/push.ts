@@ -1,4 +1,4 @@
-import { buildPushPayload } from "@block65/webcrypto-web-push";
+import { buildWebPush } from "@/lib/webpush";
 import type { SupabaseClient } from "@supabase/supabase-js";
 
 /** Clave pública VAPID (la privada está en Cloudflare: VAPID_PRIVATE_KEY). */
@@ -17,11 +17,7 @@ export async function sendPush(subs: PushSub[], note: PushNote, sb?: SupabaseCli
   await Promise.all(
     subs.map(async (s) => {
       try {
-        const payload = await buildPushPayload(
-          { data: note, options: { ttl: 60 * 60 * 24, urgency: "normal" } },
-          { endpoint: s.endpoint, expirationTime: null, keys: { p256dh: s.p256dh, auth: s.auth } },
-          vapid,
-        );
+        const payload = await buildWebPush(s, note, vapid);
         const res = await fetch(s.endpoint, payload);
         if (res.ok) sent++;
         else if ((res.status === 404 || res.status === 410) && sb) await sb.rpc("forget_push_sub", { p_endpoint: s.endpoint });
