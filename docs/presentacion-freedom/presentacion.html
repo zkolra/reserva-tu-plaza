@@ -1,0 +1,276 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>Reserva tu plaza · Presentación para Freedom</title>
+<link rel="stylesheet" href="fonts.css">
+<style>
+  @page { size: A4; margin: 0; }
+  :root {
+    --ink: #1e1b24; --muted: #5e5966; --line: #ebe6e0; --soft: #f6f3ef;
+    --r1: #e0245e; --r2: #f2711c; --r3: #e8b100; --r4: #21a35a; --r5: #2f6fe0; --r6: #7c3aed;
+    --rainbow: linear-gradient(90deg, var(--r1), var(--r2), var(--r3), var(--r4), var(--r5), var(--r6));
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; }
+  body { font-family: "Manrope", system-ui, sans-serif; color: var(--ink); -webkit-print-color-adjust: exact; print-color-adjust: exact; font-size: 10.5pt; line-height: 1.5; }
+  .page { width: 210mm; height: 297mm; padding: 20mm 18mm 16mm; position: relative; overflow: hidden; background: #fff; page-break-after: always; display: flex; flex-direction: column; }
+  .page:last-child { page-break-after: auto; }
+  .page::before { content: ""; position: absolute; left: 0; right: 0; top: 0; height: 2.2mm; background: var(--rainbow); }
+  h1, h2, h3 { font-family: "Unbounded", "Manrope", sans-serif; font-weight: 700; letter-spacing: -0.01em; margin: 0; }
+  h2 { font-size: 20pt; line-height: 1.15; margin-bottom: 3.5mm; }
+  h3 { font-size: 11pt; line-height: 1.3; margin-bottom: 1.5mm; }
+  p { margin: 0 0 3mm; }
+  .eyebrow { display: inline-block; font-size: 8pt; font-weight: 700; letter-spacing: 0.14em; text-transform: uppercase; margin-bottom: 3mm; background: var(--rainbow); -webkit-background-clip: text; background-clip: text; color: transparent; }
+  .lead { font-size: 11.5pt; line-height: 1.5; color: #3b3742; max-width: 165mm; }
+  .foot { position: absolute; left: 18mm; right: 18mm; bottom: 9mm; display: flex; justify-content: space-between; font-size: 7.5pt; color: #9a948c; }
+  .foot b { color: var(--ink); }
+  ul.dots { list-style: none; padding: 0; margin: 0; }
+  ul.dots li { padding-left: 5.5mm; position: relative; margin-bottom: 2.4mm; }
+  ul.dots li::before { content: ""; position: absolute; left: 0; top: 2mm; width: 2.2mm; height: 2.2mm; border-radius: 50%; background: var(--r1); }
+  ul.dots li:nth-child(6n+2)::before { background: var(--r2); }
+  ul.dots li:nth-child(6n+3)::before { background: var(--r3); }
+  ul.dots li:nth-child(6n+4)::before { background: var(--r4); }
+  ul.dots li:nth-child(6n+5)::before { background: var(--r5); }
+  ul.dots li:nth-child(6n+6)::before { background: var(--r6); }
+  ul.dots li b { font-weight: 700; }
+  .shot { display: block; width: 100%; border-radius: 3mm; box-shadow: 0 1.5mm 6mm rgba(30,27,36,.10), 0 0 0 0.25mm rgba(30,27,36,.10); }
+  .browser { border-radius: 3mm; overflow: hidden; box-shadow: 0 1.5mm 6mm rgba(30,27,36,.10), 0 0 0 0.25mm rgba(30,27,36,.10); background: #fff; }
+  .browser .bar { height: 5.5mm; background: var(--soft); display: flex; align-items: center; gap: 1.3mm; padding: 0 3mm; }
+  .browser .bar i { width: 1.8mm; height: 1.8mm; border-radius: 50%; background: #d9d2ca; display: block; }
+  .browser img { display: block; width: 100%; }
+  .phone { background: var(--ink); border-radius: 6.5mm; padding: 2mm; box-shadow: 0 1.5mm 6mm rgba(30,27,36,.16); }
+  .phone img { display: block; width: 100%; border-radius: 4.8mm; }
+  .caption { font-size: 8pt; color: var(--muted); margin-top: 2.5mm; }
+  .card { background: var(--soft); border-radius: 4mm; padding: 5mm 5.5mm; }
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 6mm; }
+  .benefit { display: grid; grid-template-columns: 9mm 1fr; gap: 3.5mm; margin-bottom: 4.2mm; }
+  .benefit .n { width: 9mm; height: 9mm; border-radius: 50%; color: #fff; font-family: "Unbounded"; font-weight: 700; font-size: 9pt; display: flex; align-items: center; justify-content: center; }
+  .benefit h3 { font-size: 10.5pt; margin: 0.6mm 0 0.8mm; }
+  .benefit p { margin: 0; font-size: 9.8pt; color: #3b3742; }
+  .settings { display: grid; grid-template-columns: 1fr; gap: 0; }
+  .settings div { display: grid; grid-template-columns: 40mm 1fr; gap: 4mm; padding: 2.3mm 0; border-bottom: 0.25mm solid var(--line); font-size: 9.6pt; }
+  .settings div b { font-weight: 700; }
+
+  /* Portada */
+  .cover { padding: 0; }
+  .cover::before { height: 0; }
+  .cover .band { height: 62mm; background: var(--rainbow); }
+  .cover .inner { padding: 22mm 18mm 0; flex: 1; display: flex; flex-direction: column; }
+  .cover .brand { font-size: 10pt; font-weight: 700; letter-spacing: .16em; text-transform: uppercase; color: var(--muted); }
+  .cover h1 { font-size: 42pt; line-height: 1.02; margin: 8mm 0 7mm; }
+  .cover .sub { font-size: 15pt; line-height: 1.4; color: #3b3742; max-width: 150mm; }
+  .cover .for { margin-top: auto; padding-bottom: 18mm; display: flex; justify-content: space-between; align-items: flex-end; }
+  .cover .for .who { font-family: "Unbounded"; font-weight: 700; font-size: 16pt; }
+  .cover .for .who span { display: block; font-family: "Manrope"; font-weight: 600; font-size: 9pt; color: var(--muted); letter-spacing: .12em; text-transform: uppercase; margin-bottom: 1.5mm; }
+  .cover .for .meta { text-align: right; font-size: 9pt; color: var(--muted); }
+</style>
+</head>
+<body>
+
+<!-- 1 · Portada -->
+<section class="page cover">
+  <div class="band"></div>
+  <div class="inner">
+    <div class="brand">Reserva tu plaza</div>
+    <h1>Reservas y pagos para vuestra escuela de baile</h1>
+    <p class="sub">Los alumnos se apuntan, cambian de clase y avisan solos. El equipo dedica su tiempo a las clases.</p>
+    <div class="for">
+      <div class="who"><span>Presentación para</span>Freedom</div>
+      <div class="meta">Katya · zkolra@gmail.com<br>Barcelona · noviembre de 2026</div>
+    </div>
+  </div>
+</section>
+
+<!-- 2 · Menos rutina + qué aporta -->
+<section class="page">
+  <div class="eyebrow">Por qué</div>
+  <h2>Menos rutina, más tiempo para bailar</h2>
+  <p class="lead">Las altas, los cambios de clase, las ausencias, los pagos y las preguntas de «¿hay clase hoy?» se llevan horas de mensajes. Reserva tu plaza se encarga de todo eso:</p>
+  <ul class="dots" style="margin-top:2mm">
+    <li>Los alumnos se apuntan, cambian de clase y avisan si no vienen ellos solos.</li>
+    <li>Ven las plazas libres, también por separado para leaders y followers.</li>
+    <li>El sistema calcula el precio del abono, también cuando alguien empieza a mitad de mes.</li>
+    <li>Si una clase se cancela o cae en festivo, todos los apuntados se enteran al momento, por email y en el móvil.</li>
+    <li>La escuela lo ve todo en un solo panel: quién está apuntado, quién viene y quién ha pagado.</li>
+  </ul>
+
+  <div class="eyebrow" style="margin-top:9mm">Qué aporta</div>
+  <div class="benefit"><div class="n" style="background:var(--r1)">1</div><div><h3>Alumnos autónomos</h3><p>Se apuntan, cambian de clase y avisan si no vienen sin que nadie tenga que hacer nada a mano.</p></div></div>
+  <div class="benefit"><div class="n" style="background:var(--r2)">2</div><div><h3>Siempre informados</h3><p>Clase cancelada, festivo o cambio de profe: un botón en el panel y todos los apuntados reciben un email y un aviso en el móvil.</p></div></div>
+  <div class="benefit"><div class="n" style="background:var(--r3)">3</div><div><h3>Su cuenta y su app</h3><p>Cada alumno tiene en el móvil su abono, sus próximas clases, sus recuperaciones y sus avisos.</p></div></div>
+  <div class="benefit"><div class="n" style="background:var(--r4)">4</div><div><h3>El profe lo sabe antes</h3><p>Los alumnos marcan «Voy / No voy»: se ve cuánta gente viene y si las parejas cuadran.</p></div></div>
+  <div class="benefit"><div class="n" style="background:var(--r5)">5</div><div><h3>Precio justo</h3><p>Si alguien empieza después del día 1, el sistema calcula solo lo que cuestan las clases que quedan.</p></div></div>
+  <div class="foot"><span><b>Reserva tu plaza</b> · Presentación para Freedom</span><span>2</span></div>
+</section>
+
+<!-- 3 · Alumno: horario -->
+<section class="page">
+  <div class="eyebrow">Para el alumno</div>
+  <h2>Elige solo, paga lo justo</h2>
+  <p class="lead">El horario con las plazas en tiempo real. El alumno marca sus clases y su rol, y el precio del abono aparece al momento.</p>
+  <div style="display:grid;grid-template-columns:1fr 44mm;gap:7mm;align-items:start;margin-top:2mm">
+    <div>
+      <div class="browser"><div class="bar"><i></i><i></i><i></i></div><img src="horario.png" alt="Horario en el ordenador"></div>
+      <ul class="dots" style="margin-top:7mm">
+        <li><b>Plazas en tiempo real</b>, por rol en las clases en pareja: Leader, Follower o Ambos.</li>
+        <li><b>¿Empieza a mitad de mes?</b> Paga solo las clases que quedan o empieza el día 1.</li>
+        <li><b>¿Quiere cambiar de clases?</b> La que quita sigue siendo suya hasta final del mes pagado; la nueva se añade según las reglas de la escuela.</li>
+      </ul>
+    </div>
+    <div>
+      <div class="phone"><img src="movil.png" alt="Horario en el móvil"></div>
+      <p class="caption">En el móvil, el horario va por días.</p>
+    </div>
+  </div>
+  <p class="caption" style="margin-top:auto">Capturas con el horario, las salas y los precios de Freedom; los alumnos son de ejemplo.</p>
+  <div class="foot"><span><b>Reserva tu plaza</b> · Presentación para Freedom</span><span>3</span></div>
+</section>
+
+<!-- 4 · Alumno: Mi cuenta -->
+<section class="page">
+  <div class="eyebrow">Para el alumno</div>
+  <h2>«Mi cuenta»: todo en el móvil</h2>
+  <p class="lead">Abono, próximas clases, «Voy / No voy», recuperaciones y renovación. La app se instala desde la web, sin App Store ni Google Play.</p>
+  <div style="display:grid;grid-template-columns:47mm 47mm 1fr;gap:6mm;align-items:start;margin-top:2mm">
+    <div class="phone"><img src="cuenta_abono.png" alt="Mi abono"></div>
+    <div class="phone"><img src="cuenta_clases.png" alt="Próximas clases y recuperaciones"></div>
+    <div>
+      <ul class="dots">
+        <li><b>¿No puede venir?</b> Pulsa «No voy». Si avisa a tiempo, elige dónde recuperar: en su nivel o uno inferior y solo donde hay plaza.</li>
+        <li><b>¿Cambia de idea?</b> Pulsa «Voy» y todo vuelve a estar como antes.</li>
+        <li><b>Avisos</b> en el móvil y en «Mis avisos».</li>
+        <li><b>Renovación</b> con un botón, con recordatorio antes de que termine el abono.</li>
+      </ul>
+      <img class="shot" src="aside.png" alt="Cambio de clases" style="margin-top:4mm">
+      <p class="caption">Antes de guardar un cambio, el alumno ve el precio y desde cuándo empieza.</p>
+    </div>
+  </div>
+  <div class="foot"><span><b>Reserva tu plaza</b> · Presentación para Freedom</span><span>4</span></div>
+</section>
+
+<!-- 5 · Profesor -->
+<section class="page">
+  <div class="eyebrow">Para el profesor</div>
+  <h2>Sus clases en el móvil</h2>
+  <p class="lead">Cada profe tiene su propio acceso y ve solo sus clases. Al abrir, aparece el día de hoy.</p>
+  <div style="display:grid;grid-template-columns:62mm 1fr;gap:9mm;align-items:start;margin-top:2mm">
+    <div class="phone"><img src="profe.png" alt="Cabinet del profesor"></div>
+    <div>
+      <ul class="dots">
+        <li><b>Entra con su email y contraseña</b> y ve solo sus clases.</li>
+        <li>Cuántos apuntados hay, cuántos <b>leaders y followers</b>, y quién ha dicho que viene.</li>
+        <li>Quién viene a <b>recuperar</b>, quién a una <b>clase de prueba</b> y quién ha avisado de que no viene.</li>
+        <li><b>Colores:</b> gris, apuntado; naranja, ha dicho que viene; verde, ha venido.</li>
+        <li><b>Pasa lista</b> tocando el nombre, el día de la clase.</li>
+        <li>Se instala en el móvil como una app.</li>
+        <li>No ve los contactos de los alumnos, ni los pagos, ni los ajustes de la escuela.</li>
+      </ul>
+    </div>
+  </div>
+  <div class="foot"><span><b>Reserva tu plaza</b> · Presentación para Freedom</span><span>5</span></div>
+</section>
+
+<!-- 6 · Panel de la escuela -->
+<section class="page">
+  <div class="eyebrow">Para la escuela</div>
+  <h2>Alumnos y pagos en un solo sitio</h2>
+  <div class="browser" style="margin-top:2mm"><div class="bar"><i></i><i></i><i></i></div><img src="alumnos.png" alt="Panel de alumnos"></div>
+  <div class="grid2" style="margin-top:7mm">
+    <ul class="dots">
+      <li>Cada alumno con sus <b>clases, rol, abono y forma de pago</b>.</li>
+      <li><b>Ingresos previstos</b> del mes.</li>
+      <li><b>«Pendientes de pago»:</b> quién tiene que pagar. Efectivo y transferencia se marcan con un clic.</li>
+      <li><b>Alta manual</b> de alumnos, con un email de bienvenida y el enlace a su cuenta.</li>
+    </ul>
+    <ul class="dots">
+      <li>Clases, salas, niveles, <b>festivos</b> y días sin clase.</li>
+      <li><b>Cancelar una clase</b> con un botón: todos los apuntados reciben un email y un aviso.</li>
+      <li><b>Profesores:</b> la escuela los invita por email y marca en cada clase quién la da. Puede ver cómo queda su pantalla.</li>
+    </ul>
+  </div>
+  <div class="foot"><span><b>Reserva tu plaza</b> · Presentación para Freedom</span><span>6</span></div>
+</section>
+
+<!-- 7 · Ajustes -->
+<section class="page">
+  <div class="eyebrow">A vuestra medida</div>
+  <h2>La escuela decide cómo funciona todo</h2>
+  <p class="lead">Cada escuela trabaja a su manera. Las reglas se eligen en los ajustes, sin programadores.</p>
+  <div class="settings" style="margin-top:1mm">
+    <div><b>Abono</b><span>Mes natural (del 1 al último día) o un mes desde el día de pago.</span></div>
+    <div><b>Mes incompleto</b><span>Parte proporcional de las clases que quedan o precio de clase suelta. Desde qué día se ofrece «empezar el mes que viene».</span></div>
+    <div><b>Cambios a mitad de mes</b><span>La clase nueva empieza el mes siguiente o ya, pagando la diferencia.</span></div>
+    <div><b>Renovación</b><span>Automática, mes a mes o a elección del alumno. Recordatorio antes de que termine el abono.</span></div>
+    <div><b>Matrícula</b><span>Con o sin matrícula, importe y cuándo hay que volver a pagarla.</span></div>
+    <div><b>Precios</b><span>Por 1, 2, 3… clases a la semana, y Full pass: desde cuántas clases se aplica solo.</span></div>
+    <div><b>Recuperaciones</b><span>Con cuántas horas hay que avisar y cuántos días hay para recuperar.</span></div>
+    <div><b>Cancelación</b><span>Hasta cuántas horas antes se puede cancelar gratis.</span></div>
+    <div><b>Modo prueba</b><span>Un aviso visible para los alumnos durante las primeras semanas.</span></div>
+    <div><b>Imagen</b><span>Los colores y el logo de la escuela.</span></div>
+  </div>
+  <img class="shot" src="ajustes_abono2.png" alt="Ajustes del abono" style="margin-top:6mm;width:80%">
+  <div class="foot"><span><b>Reserva tu plaza</b> · Presentación para Freedom</span><span>7</span></div>
+</section>
+
+<!-- 8 · Módulos, avisos, particulares -->
+<section class="page">
+  <div class="eyebrow">A vuestra medida</div>
+  <h2>Solo lo que necesitáis</h2>
+  <p class="lead">Cada módulo se activa o se desactiva con un interruptor. Lo que está apagado no lo ven ni los alumnos ni el panel.</p>
+  <div style="display:grid;grid-template-columns:1fr 1fr;gap:7mm;align-items:start;margin-top:1mm">
+    <img class="shot" src="modulos.png" alt="Módulos del estudio">
+    <div>
+      <h3>Avisos: los alumnos siempre informados</h3>
+      <ul class="dots" style="margin-bottom:6mm">
+        <li><b>Emails en nombre de la escuela:</b> bienvenida, clase cancelada, recordatorio de renovación, reservas de sala. Las respuestas llegan al email de la escuela.</li>
+        <li><b>Avisos en el móvil</b> y la sección «Mis avisos» en la cuenta del alumno: no se pierde nada.</li>
+        <li><b>«Voy / No voy»:</b> la respuesta del alumno llega antes de la clase, no después.</li>
+      </ul>
+      <h3>Clases particulares</h3>
+      <ul class="dots">
+        <li>El alumno elige profe, día y hora libre, y reserva solo.</li>
+        <li>La escuela decide qué profes dan particulares, sus horas libres y sus precios.</li>
+      </ul>
+    </div>
+  </div>
+  <div class="foot"><span><b>Reserva tu plaza</b> · Presentación para Freedom</span><span>8</span></div>
+</section>
+
+<!-- 9 · Alquiler de salas -->
+<section class="page">
+  <div class="eyebrow">Ingresos extra</div>
+  <h2>Las horas libres de las salas también generan ingresos</h2>
+  <div class="browser" style="margin-top:2mm"><div class="bar"><i></i><i></i><i></i></div><img src="salas.png" alt="Página de alquiler de salas"></div>
+  <div style="display:grid;grid-template-columns:1fr 1fr;gap:7mm;align-items:start;margin-top:7mm">
+    <ul class="dots">
+      <li>Cada sala con <b>fotos, plano, metros, aforo</b> y precio por hora.</li>
+      <li><b>Horario de alquiler</b> propio por días. Las horas de vuestras clases se bloquean solas: nunca hay solapes.</li>
+      <li>Reserva con <b>confirmación</b> de la escuela o al momento.</li>
+      <li>El cliente recibe un email: solicitud recibida, reserva confirmada con <b>cómo pagar</b>, o no confirmada. Puede cancelar él mismo y la escuela recibe el aviso.</li>
+      <li>Las reservas por teléfono se apuntan a mano en el panel.</li>
+    </ul>
+    <div>
+      <img class="shot" src="salas_admin.png" alt="Reservas de sala en el panel">
+      <p class="caption">Las solicitudes por confirmar, en el panel.</p>
+    </div>
+  </div>
+  <div class="foot"><span><b>Reserva tu plaza</b> · Presentación para Freedom</span><span>9</span></div>
+</section>
+
+<!-- 10 · Final -->
+<section class="page cover">
+  <div class="inner" style="padding-top:34mm">
+    <div class="brand">Reserva tu plaza</div>
+    <h1 style="font-size:34pt">Probadlo en modo prueba</h1>
+    <p class="sub">Pasamos vuestras clases, abonos y alumnos para que comprobéis el sistema con vuestros propios datos.</p>
+    <div class="for">
+      <div class="who"><span>Contacto</span>Katya<br><span style="margin-top:2mm;text-transform:none;letter-spacing:0;font-size:12pt;color:var(--ink)">zkolra@gmail.com</span></div>
+      <div class="meta">Barcelona<br>Noviembre de 2026</div>
+    </div>
+  </div>
+  <div class="band" style="height:40mm"></div>
+</section>
+
+</body>
+</html>
